@@ -1,16 +1,19 @@
-# ASM Production Dead-Code Analyzer
+# JDK 25 Class-File API Production Dead-Code Analyzer
 
-Minimal Spring Bean-aware JVM bytecode analyzer (OW2 ASM only) that scans `libs/*/build/classes/kotlin/main` and `services/*/build/classes/kotlin/main` to detect production dead code while excluding test references.
+Zero-dependency JVM bytecode dead-code analyzer powered by the JDK 25 standard `java.lang.classfile` API (JEP 484). Scans `libs/*/build/classes/{kotlin,java}/main` and `services/*/build/classes/{kotlin,java}/main` to detect unreferenced production classes, methods, and Spring DI beans while excluding test references.
 
 ## Usage
 
 ```bash
-# 1. Compile production sources
+# 1. Compile production sources (JDK 21)
 ./gradlew classes
 
-# 2. Check against baseline (fails CI on new dead code)
+# 2. Run unit tests (auto-provisions JDK 25 via Gradle toolchain)
+./gradlew -p tools/dead-code-analyzer test
+
+# 3. Check against baseline (fails CI on new dead code)
 ./gradlew -p tools/dead-code-analyzer run --args="$(pwd) --baseline $(pwd)/tools/dead-code-analyzer/baseline.txt"
 
-# 3. Regenerate baseline after cleaning up dead code
+# 4. Regenerate baseline after cleaning up dead code
 ./gradlew -p tools/dead-code-analyzer run --args="$(pwd) --update-baseline $(pwd)/tools/dead-code-analyzer/baseline.txt"
 ```

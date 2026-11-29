@@ -1,10 +1,12 @@
 plugins {
-    kotlin("jvm") version "2.2.21"
+    java
     application
 }
 
-kotlin {
-    jvmToolchain(21)
+java {
+    toolchain {
+        languageVersion.set(JavaLanguageVersion.of(25))
+    }
 }
 
 repositories {
@@ -13,8 +15,7 @@ repositories {
 }
 
 dependencies {
-    implementation("org.ow2.asm:asm:9.7.1")
-
+    // Zero runtime dependencies: uses JDK 25 standard java.lang.classfile (JEP 484)
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
@@ -24,5 +25,5 @@ tasks.test {
 }
 
 application {
-    mainClass.set("com.example.deadcode.asm.MainKt")
+    mainClass.set("com.example.deadcode.classfile.Main")
 }

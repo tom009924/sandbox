@@ -61,14 +61,14 @@ jobs:
         run: git diff --exit-code docs/dist docs/workflows/README.md
 
   dead-code-check:
-    name: Production Dead Code Check (ASM)
+    name: Production Dead Code Check (JDK 25 Class-File API)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - name: Set up Java
+      - name: Set up Java 21 (for main project build)
         uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -99,14 +99,14 @@ jobs:
             :services:todo-service:classes \
             --no-daemon
 
-      - name: Run ASM dead-code analyzer unit tests
+      - name: Run Class-File API dead-code analyzer unit tests
         run: ./gradlew -p tools/dead-code-analyzer test --no-daemon
 
-      - name: Run ASM dead-code analyzer against baseline
+      - name: Run Class-File API dead-code analyzer against baseline
         run: |
           set -o pipefail
           {
-            echo "## Production Dead Code Check (ASM)"
+            echo "## Production Dead Code Check (JDK 25 Class-File API)"
             echo '```text'
           } >> "$GITHUB_STEP_SUMMARY"
           ./gradlew -p tools/dead-code-analyzer run --no-daemon -q \
