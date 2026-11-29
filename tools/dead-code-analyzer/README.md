@@ -1,6 +1,6 @@
-# JDK 25 Class-File API Production Dead-Code Analyzer
+# JDK 25 Class-File API Production Dead-Code Analyzer (Kotlin)
 
-Zero-dependency JVM bytecode dead-code analyzer powered by the JDK 25 standard `java.lang.classfile` API (JEP 484). Scans `libs/*/build/classes/{kotlin,java}/main` and `services/*/build/classes/{kotlin,java}/main` to detect unreferenced production classes, methods, and Spring DI beans while excluding test references.
+Kotlin dead-code analyzer powered by the JDK 25 standard `java.lang.classfile` API (JEP 484) with **no external bytecode library dependencies** (no ASM). Scans `libs/*/build/classes/{kotlin,java}/main` and `services/*/build/classes/{kotlin,java}/main` to detect unreferenced production classes, methods, and Spring DI beans while excluding test references.
 
 ## Usage
 

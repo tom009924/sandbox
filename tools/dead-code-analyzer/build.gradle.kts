@@ -1,11 +1,19 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
-    java
+    kotlin("jvm") version "2.2.21"
     application
 }
 
 java {
-    toolchain {
-        languageVersion.set(JavaLanguageVersion.of(25))
+    sourceCompatibility = JavaVersion.VERSION_24
+    targetCompatibility = JavaVersion.VERSION_24
+}
+
+kotlin {
+    jvmToolchain(25)
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_24)
     }
 }
 
@@ -15,7 +23,7 @@ repositories {
 }
 
 dependencies {
-    // Zero runtime dependencies: uses JDK 25 standard java.lang.classfile (JEP 484)
+    // No external bytecode library: uses JDK 25 standard java.lang.classfile (JEP 484)
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
@@ -25,5 +33,5 @@ tasks.test {
 }
 
 application {
-    mainClass.set("com.example.deadcode.classfile.Main")
+    mainClass.set("com.example.deadcode.classfile.MainKt")
 }
