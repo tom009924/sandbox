@@ -1,4 +1,4 @@
-package com.example.deadcode.asm
+package com.example.deadcode.classfile
 
 import java.io.File
 
@@ -9,7 +9,8 @@ data class BaselineDiff(
 )
 
 object Baseline {
-    private const val HEADER = "# Production dead-code baseline (ASM analyzer). Regenerate with --update-baseline.\n"
+    private const val HEADER =
+        "# Production dead-code baseline (JDK 25 Class-File API analyzer). Regenerate with --update-baseline.\n"
 
     fun parse(lines: List<String>): Set<String> =
         lines.map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.toSet()
@@ -23,10 +24,10 @@ object Baseline {
     }
 
     fun diff(findings: List<String>, baseline: Set<String>): BaselineDiff {
-        val currentSet = findings.toSet()
+        val current = findings.toSet()
         return BaselineDiff(
             newFindings = findings.filterNot { it in baseline },
-            staleEntries = baseline.filterNot { it in currentSet }.sorted(),
+            staleEntries = baseline.filterNot { it in current }.sorted(),
             baselineSize = baseline.size,
         )
     }

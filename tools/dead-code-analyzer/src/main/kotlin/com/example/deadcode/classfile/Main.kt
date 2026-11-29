@@ -1,4 +1,4 @@
-package com.example.deadcode.asm
+package com.example.deadcode.classfile
 
 import java.io.File
 import kotlin.system.exitProcess
@@ -8,11 +8,10 @@ fun main(args: Array<String>) {
     val baselinePath = args.indexOf("--baseline").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
     val updateBaselinePath = args.indexOf("--update-baseline").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
 
-    val analyzer = AsmDeadCodeAnalyzer()
-    val inputs = analyzer.discoverProductionClasses(rootDir)
-    val report = analyzer.analyze(inputs)
+    val analyzer = ClassFileDeadCodeAnalyzer()
+    val report = analyzer.analyze(analyzer.discoverProductionClasses(rootDir))
 
-    println("ASM Dead Code Report (src/main only, Spring Bean-aware): ${report.scannedClasses} classes | ${report.elapsedMs} ms")
+    println("Class-File API Dead Code Report (Kotlin + JDK 25, src/main only, Spring Bean-aware): ${report.scannedClasses} classes | ${report.elapsedMs} ms")
     println("Total findings: ${report.findings.size} (${report.deadClasses.size} classes/beans, ${report.deadMethods.size} methods)")
 
     if (updateBaselinePath != null) {
@@ -35,6 +34,6 @@ fun main(args: Array<String>) {
         }
         println("OK: No new production dead code beyond baseline (${diff.baselineSize} baselined).")
     } else {
-        report.findings.forEach { println("  ${it}") }
+        report.findings.forEach { println("  $it") }
     }
 }

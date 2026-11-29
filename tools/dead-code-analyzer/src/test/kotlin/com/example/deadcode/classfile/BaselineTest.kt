@@ -1,4 +1,4 @@
-package com.example.deadcode.asm
+package com.example.deadcode.classfile
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -16,19 +16,12 @@ class BaselineTest {
                 "class:[:svc] com.example.Dead",
             ),
         )
-        assertEquals(
-            setOf("method:[:svc] com.example.A.b()V", "class:[:svc] com.example.Dead"),
-            parsed,
-        )
+        assertEquals(setOf("method:[:svc] com.example.A.b()V", "class:[:svc] com.example.Dead"), parsed)
     }
 
     @Test
     fun `computes new findings and stale entries accurately`() {
-        val baseline = setOf("a", "b")
-        val findings = listOf("b", "c")
-
-        val diff = Baseline.diff(findings, baseline)
-
+        val diff = Baseline.diff(listOf("b", "c"), setOf("a", "b"))
         assertEquals(listOf("c"), diff.newFindings)
         assertEquals(listOf("a"), diff.staleEntries)
         assertEquals(2, diff.baselineSize)
@@ -40,8 +33,6 @@ class BaselineTest {
         val findings = listOf("class:[:svc] com.example.X", "method:[:svc] com.example.Y.z()V")
 
         Baseline.write(file, findings)
-        val loaded = Baseline.read(file)
-
-        assertEquals(findings.toSet(), loaded)
+        assertEquals(findings.toSet(), Baseline.read(file))
     }
 }
