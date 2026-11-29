@@ -156,6 +156,9 @@ jobs:
             :services:todo-service:classes :services:todo-service:testClasses \
             --no-daemon
 
+      - name: Run ASM impact analyzer unit tests
+        run: ./gradlew -p tools/impact-analyzer check --no-daemon -PdetektAutoCorrect=false
+
       - name: Run ASM impact analysis against PR base
         run: |
           set -o pipefail
