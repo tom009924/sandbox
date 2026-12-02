@@ -315,6 +315,8 @@ val quintCheck = tasks.register<Exec>("quintCheck") {
     setupNodeEnvironment()
     commandLine(npmExecutable, "run", "lint:quint")
     inputs.file("docs/models/todo-spec.qnt")
+    inputs.file("docs/models/SPEC.md")
+    inputs.file("scripts/generate-quint-docs.mjs")
     inputs.file("package.json")
     inputs.file("package-lock.json")
     val marker = layout.buildDirectory.file("reports/quint/check.ok")
