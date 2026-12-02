@@ -75,7 +75,7 @@ class AdminApiKeyFilterTest {
         assertEquals(401, unauthActuator.status)
 
         val secConfig = SecurityConfiguration(
-            JwtTokenProvider("test-secret-key-must-be-at-least-256-bits-long-for-hmac-sha256", 3600),
+            JwtTokenProvider("test-secret-key-must-be-at-least-256-bits-long-for-hmac-sha256"),
             objectMapper,
             "expected-secret-key",
         )

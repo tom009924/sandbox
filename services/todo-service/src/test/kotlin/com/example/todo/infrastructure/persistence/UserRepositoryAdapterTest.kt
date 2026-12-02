@@ -1,8 +1,7 @@
 package com.example.todo.infrastructure.persistence
 
-import com.example.todo.domain.model.User
+import com.google.cloud.spring.data.spanner.core.SpannerTemplate
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -17,23 +16,25 @@ import java.util.UUID
 @SpringBootTest(properties = ["identity.service.enabled=false"])
 class UserRepositoryAdapterTest @Autowired constructor(
     private val adapter: UserRepositoryAdapter,
+    private val springDataUserRepository: SpringDataUserRepository,
+    private val spannerTemplate: SpannerTemplate,
 ) {
     @BeforeEach
     fun cleanDatabase() {
-        adapter.deleteAll()
+        springDataUserRepository.deleteAll()
     }
 
     @Test
-    fun saveAndFindUserByIdAndUsername() {
+    fun findUserByIdAndUsernameAndCount() {
+        val userId = UUID.randomUUID()
         val username = "user_${UUID.randomUUID().toString().take(USERNAME_SUFFIX_LENGTH)}"
-        val user = User(
-            id = null,
-            username = username,
-            passwordHash = "hashed_password",
+        spannerTemplate.insert(
+            UserSpannerEntity(
+                id = userId.toString(),
+                username = username,
+                passwordHash = "hashed_password",
+            ),
         )
-
-        val saved = adapter.save(user)
-        val userId = requireNotNull(saved.id)
 
         val byId = adapter.findById(userId)
         assertNotNull(byId)
@@ -43,15 +44,11 @@ class UserRepositoryAdapterTest @Autowired constructor(
         assertNotNull(byUsername)
         assertEquals(userId, byUsername?.id)
 
-        assertTrue(adapter.existsByUsername(username))
-        assertFalse(adapter.existsByUsername("non_existent_user"))
-
-        val updated = adapter.save(saved.copy(passwordHash = "new_hash"))
-        assertEquals("new_hash", adapter.findById(userId)?.passwordHash)
-        assertEquals(userId, updated.id)
+        val batch = adapter.findAllByIdIn(listOf(userId))
+        assertEquals(listOf(userId), batch.map { it.id })
+        assertTrue(adapter.findAllByIdIn(emptyList()).isEmpty())
 
         assertTrue(adapter.count() >= 1L)
-        assertTrue(adapter.findAll().any { it.id == userId })
     }
 
     @Test

@@ -167,18 +167,13 @@ class TodoCommentServiceTest {
         }
         override fun findAllByIdIn(ids: Collection<UUID>): List<User> =
             ids.mapNotNull { storage[it] }
-        override fun findAll(): List<User> = storage.values.toList()
         override fun findByUsername(username: String): User? = storage.values.find { it.username == username }
-        override fun existsByUsername(username: String): Boolean = false
-        override fun save(user: User): User {
+        fun save(user: User): User {
             val id = user.id ?: UUID.randomUUID()
             val saved = user.copy(id = id)
             storage[id] = saved
             return saved
         }
         override fun count(): Long = storage.size.toLong()
-        override fun deleteAll() {
-            storage.clear()
-        }
     }
 }

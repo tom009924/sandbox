@@ -6,7 +6,6 @@ import com.example.identity.grpc.v1.CountUsersRequest
 import com.example.identity.grpc.v1.GetUserByUsernameRequest
 import com.example.identity.grpc.v1.GetUserRequest
 import com.example.identity.grpc.v1.IdentityServiceGrpc
-import com.example.identity.grpc.v1.ListUsersRequest
 import com.example.identity.grpc.v1.UserMessage
 import com.example.todo.domain.model.User
 import com.example.todo.domain.repository.UserRepository
@@ -51,9 +50,6 @@ class GrpcIdentityUserRepository(
         ).usersList.map { it.toDomain() }
     }
 
-    override fun findAll(): List<User> =
-        stub().listUsers(ListUsersRequest.getDefaultInstance()).usersList.map { it.toDomain() }
-
     override fun findByUsername(username: String): User? = try {
         stub().getUserByUsername(
             GetUserByUsernameRequest.newBuilder().setUsername(username).build(),
@@ -62,22 +58,8 @@ class GrpcIdentityUserRepository(
         if (ex.status.code == Status.Code.NOT_FOUND) null else throw ex
     }
 
-    override fun existsByUsername(username: String): Boolean = findByUsername(username) != null
-
-    override fun save(user: User): User {
-        throw UnsupportedOperationException(
-            "User writes are owned by identity-service; direct save is disabled when identity.service.enabled=true",
-        )
-    }
-
     override fun count(): Long =
         stub().countUsers(CountUsersRequest.getDefaultInstance()).count
-
-    override fun deleteAll() {
-        throw UnsupportedOperationException(
-            "User writes are owned by identity-service; deleteAll is disabled when identity.service.enabled=true",
-        )
-    }
 
     private fun UserMessage.toDomain() = User(
         id = UUID.fromString(id),

@@ -18,7 +18,19 @@ import java.util.UUID
 
 class JwtTokenProviderTest {
     private val secret = "test-secret-key-must-be-at-least-256-bits-long-for-hmac-sha256-testing"
-    private val provider = JwtTokenProvider(secret = secret, expirationSeconds = 3600)
+    private val provider = JwtTokenProvider(secret = secret)
+
+    private fun signToken(user: AuthenticatedUser): String {
+        val key = Keys.hmacShaKeyFor(secret.toByteArray(StandardCharsets.UTF_8))
+        val now = System.currentTimeMillis()
+        return Jwts.builder()
+            .subject(user.userId.toString())
+            .claim("username", user.username)
+            .issuedAt(Date(now))
+            .expiration(Date(now + 3_600_000L))
+            .signWith(key)
+            .compact()
+    }
 
     @AfterEach
     fun cleanSecurityContext() {
@@ -26,9 +38,9 @@ class JwtTokenProviderTest {
     }
 
     @Test
-    fun `issueToken and validateAndGetPrincipal successfully`() {
+    fun `validateAndGetPrincipal returns principal for valid token`() {
         val user = AuthenticatedUser(userId = UUID.randomUUID(), username = "alice")
-        val token = provider.generateToken(user)
+        val token = signToken(user)
 
         val principal = provider.validateAndGetPrincipal(token)
         assertNotNull(principal)
@@ -99,7 +111,7 @@ class JwtTokenProviderTest {
     fun `filter sets authentication when valid bearer token is provided`() {
         val filter = JwtAuthenticationFilter(provider)
         val user = AuthenticatedUser(userId = UUID.randomUUID(), username = "eve")
-        val token = provider.generateToken(user)
+        val token = signToken(user)
 
         val request = MockHttpServletRequest()
         request.addHeader("Authorization", "Bearer $token")

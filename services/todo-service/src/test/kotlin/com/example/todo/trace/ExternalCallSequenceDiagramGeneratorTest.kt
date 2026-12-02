@@ -6,8 +6,6 @@ import com.example.todo.application.TodoAccessChecker
 import com.example.todo.application.TodoCommentService
 import com.example.todo.application.TodoService
 import com.example.todo.application.TodoSubtaskService
-import com.example.todo.application.TokenIssuer
-import com.example.todo.application.TokenResult
 import com.example.todo.domain.crypto.CryptoService
 import com.example.todo.domain.crypto.TodoCryptoHandler
 import com.example.todo.domain.event.TodoEvent
@@ -23,9 +21,6 @@ import com.example.todo.domain.model.TodoPriority
 import com.example.todo.domain.model.TodoSubtask
 import com.example.todo.domain.model.User
 import com.example.todo.domain.model.UserSettings
-import com.example.todo.domain.notification.EmailNotification
-import com.example.todo.domain.notification.EmailNotificationSender
-import com.example.todo.domain.notification.EmailSendResult
 import com.example.todo.domain.repository.IdempotencyRecordRepository
 import com.example.todo.domain.repository.ProjectMemberRepository
 import com.example.todo.domain.repository.ProjectRepository
@@ -180,13 +175,13 @@ class ExternalCallSequenceDiagramGeneratorTest {
         ) { method, _ -> "IdempotencyRecordRepository.${method.name}" }
 
         private val userRepo = tracer.wrap(
-            UserRepository::class.java,
+            TraceableUserRepository::class.java,
             InMemoryUserRepository(),
             ExternalSystem.SPANNER,
         ) { method, _ -> "UserRepository.${method.name}" }
 
         private val userSettingsRepo = tracer.wrap(
-            UserSettingsRepository::class.java,
+            TraceableUserSettingsRepository::class.java,
             InMemoryUserSettingsRepository(),
             ExternalSystem.SPANNER,
         ) { method, _ -> "UserSettingsRepository.${method.name}" }
@@ -222,10 +217,9 @@ class ExternalCallSequenceDiagramGeneratorTest {
         }
 
         private val emailSender = tracer.wrap(
-            EmailNotificationSender::class.java,
-            object : EmailNotificationSender {
-                override fun send(notification: EmailNotification): EmailSendResult =
-                    EmailSendResult("msg-1", "SENT")
+            StubEmailSender::class.java,
+            object : StubEmailSender {
+                override fun send(to: String, subject: String, content: String): String = "msg-1"
             },
             ExternalSystem.EMAIL,
         ) { _, _ -> "POST /api/v1/emails" }
@@ -236,9 +230,8 @@ class ExternalCallSequenceDiagramGeneratorTest {
                 encodedPassword == "hashed:$rawPassword"
         }
 
-        private val tokenIssuer = object : TokenIssuer {
-            override fun issueToken(user: AuthenticatedUser): TokenResult =
-                TokenResult("stub-jwt", "Bearer", EXPIRES_IN_SECONDS)
+        private val tokenIssuer = object : StubTokenIssuer {
+            override fun issueToken(user: AuthenticatedUser): String = "stub-jwt"
         }
 
         private val subtaskStorage = linkedMapOf<UUID, TodoSubtask>()
@@ -615,17 +608,14 @@ class ExternalCallSequenceDiagramGeneratorTest {
                 ),
             )
             emailSender.send(
-                EmailNotification(
-                    to = "$trimmed@example.com",
-                    subject = "Welcome to Todo App",
-                    content = "Welcome to Todo App, $trimmed!",
-                ),
+                to = "$trimmed@example.com",
+                subject = "Welcome to Todo App",
+                content = "Welcome to Todo App, $trimmed!",
             )
             return requireNotNull(saved.id)
         }
 
         private companion object {
-            const val EXPIRES_IN_SECONDS = 3600L
             const val DEFAULT_ESTIMATED_MINUTES = 30
             const val MAX_ACTIVE_TODOS = 10
         }
@@ -709,7 +699,25 @@ class ExternalCallSequenceDiagramGeneratorTest {
         }
     }
 
-    private class InMemoryUserRepository : UserRepository {
+    private interface StubEmailSender {
+        fun send(to: String, subject: String, content: String): String
+    }
+
+    private interface StubTokenIssuer {
+        fun issueToken(user: AuthenticatedUser): String
+    }
+
+    private interface TraceableUserRepository : UserRepository {
+        fun findAll(): List<User>
+        fun existsByUsername(username: String): Boolean
+        fun save(user: User): User
+    }
+
+    private interface TraceableUserSettingsRepository : UserSettingsRepository {
+        fun save(userSettings: UserSettings): UserSettings
+    }
+
+    private class InMemoryUserRepository : TraceableUserRepository {
         private val store = linkedMapOf<UUID, User>()
 
         override fun findById(id: UUID): User? = store[id]
@@ -725,10 +733,9 @@ class ExternalCallSequenceDiagramGeneratorTest {
             return saved
         }
         override fun count(): Long = store.size.toLong()
-        override fun deleteAll() = store.clear()
     }
 
-    private class InMemoryUserSettingsRepository : UserSettingsRepository {
+    private class InMemoryUserSettingsRepository : TraceableUserSettingsRepository {
         private val store = linkedMapOf<UUID, UserSettings>()
 
         override fun findByUserId(userId: UUID): UserSettings? = store[userId]
