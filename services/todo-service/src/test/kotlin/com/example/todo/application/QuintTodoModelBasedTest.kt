@@ -50,92 +50,52 @@ class QuintTodoModelBasedTest {
 
     @Test
     fun `implementation matches Quint specification across generated MBT traces`() {
-        val specPath = locateSpecFile()
-        val seeds = listOf(101, 202, 303, 404, 505)
-        for (seed in seeds) {
-            val traceFile = Files.createTempFile("quint-mbt-$seed-", ".itf.json")
-            try {
-                generateTrace(specPath, traceFile, seed = seed, maxSteps = 30)
-                replayTrace(traceFile, "seed=$seed")
-            } finally {
-                Files.deleteIfExists(traceFile)
-            }
+        val tracesDir = locateTracesDir()
+        val randomTraces = Files.list(tracesDir).use { stream ->
+            stream
+                .filter { it.fileName.toString().startsWith("seed-") && it.fileName.toString().endsWith(".itf.json") }
+                .sorted()
+                .toList()
+        }
+        check(randomTraces.isNotEmpty()) {
+            "No random Quint MBT traces found in $tracesDir. Run ./gradlew :generateQuintTraces first."
+        }
+        for (traceFile in randomTraces) {
+            replayTrace(traceFile, traceFile.fileName.toString().removeSuffix(".itf.json"))
         }
     }
 
     @Test
     fun `implementation matches Quint witness traces for every critical business rule`() {
-        val specPath = locateSpecFile()
-        val targetCodes = listOf(
-            "LAST_PROJECT_OWNER",
-            "IDEMPOTENCY_REPLAY",
-            "IDEMPOTENCY_CONFLICT",
-            "ACTIVE_LIMIT_EXCEEDED",
-            "INVALID_ASSIGNEE",
-            "MEMBER_HAS_ASSIGNED_TODOS",
-        )
-        for (code in targetCodes) {
-            val traceFile = Files.createTempFile("quint-witness-$code-", ".itf.json")
-            try {
-                generateWitnessTrace(specPath, traceFile, targetCode = code)
-                replayTrace(traceFile, "witness=$code")
-            } finally {
-                Files.deleteIfExists(traceFile)
-            }
+        val tracesDir = locateTracesDir()
+        val witnessTraces = Files.list(tracesDir).use { stream ->
+            stream
+                .filter {
+                    it.fileName.toString().startsWith("witness-") && it.fileName.toString().endsWith(".itf.json")
+                }
+                .sorted()
+                .toList()
+        }
+        check(witnessTraces.isNotEmpty()) {
+            "No witness Quint MBT traces found in $tracesDir. Run ./gradlew :generateQuintTraces first."
+        }
+        for (traceFile in witnessTraces) {
+            replayTrace(traceFile, traceFile.fileName.toString().removeSuffix(".itf.json"))
         }
     }
 
-    private fun locateSpecFile(): Path {
-        val candidates = listOf(
-            Path.of("docs/models/todo-spec.qnt"),
-            Path.of("../../docs/models/todo-spec.qnt"),
+    private fun locateTracesDir(): Path {
+        val fromProp = System.getProperty("quint.traces.dir")?.let { Path.of(it) }
+        val candidates = listOfNotNull(
+            fromProp,
+            Path.of("build/generated/quint-traces"),
+            Path.of("services/todo-service/build/generated/quint-traces"),
         )
-        return candidates.firstOrNull { Files.exists(it) }
-            ?: error("Could not locate docs/models/todo-spec.qnt from ${Path.of("").toAbsolutePath()}")
-    }
-
-    private fun generateTrace(specPath: Path, outFile: Path, seed: Int, maxSteps: Int) {
-        val process = ProcessBuilder(
-            "npx",
-            "-y",
-            "@informalsystems/quint",
-            "run",
-            specPath.toAbsolutePath().toString(),
-            "--mbt",
-            "--seed=$seed",
-            "--max-samples=1",
-            "--max-steps=$maxSteps",
-            "--verbosity=0",
-            "--out-itf=${outFile.toAbsolutePath()}",
-        )
-            .redirectErrorStream(true)
-            .start()
-        val output = process.inputStream.bufferedReader().readText()
-        val exitCode = process.waitFor()
-        check(exitCode == 0) { "quint run failed (exit=$exitCode): $output" }
-    }
-
-    private fun generateWitnessTrace(specPath: Path, outFile: Path, targetCode: String) {
-        val process = ProcessBuilder(
-            "npx",
-            "-y",
-            "@informalsystems/quint",
-            "run",
-            specPath.toAbsolutePath().toString(),
-            "--mbt",
-            "--invariant=not(lastResult.code == \"$targetCode\")",
-            "--max-samples=10000",
-            "--max-steps=20",
-            "--verbosity=0",
-            "--out-itf=${outFile.toAbsolutePath()}",
-        )
-            .redirectErrorStream(true)
-            .start()
-        val output = process.inputStream.bufferedReader().readText()
-        val exitCode = process.waitFor()
-        check(exitCode == 1 && Files.exists(outFile) && Files.size(outFile) > 0) {
-            "quint failed to find witness trace for $targetCode (exit=$exitCode): $output"
-        }
+        return candidates.firstOrNull { Files.isDirectory(it) }
+            ?: error(
+                "Could not locate Quint generated traces directory from ${Path.of("").toAbsolutePath()}. " +
+                    "Run ./gradlew :generateQuintTraces first.",
+            )
     }
 
     private fun replayTrace(traceFile: Path, label: String) {

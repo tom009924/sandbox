@@ -202,8 +202,17 @@ tasks.matching { it.name == "explodeCodeSourceMain" }.configureEach {
     dependsOn(rootProject.tasks.named("generateDmnModel"))
 }
 
+tasks.named<Test>("test") {
+    dependsOn(rootProject.tasks.named("generateQuintTraces"))
+    systemProperty(
+        "quint.traces.dir",
+        layout.buildDirectory.dir("generated/quint-traces").get().asFile.absolutePath,
+    )
+}
+
 tasks.check {
     dependsOn(tasks.named("openApiValidate"))
+    dependsOn(rootProject.tasks.named("quintCheck"))
     dependsOn(jacocoTestReport)
     dependsOn(jacocoTestCoverageVerification)
 }

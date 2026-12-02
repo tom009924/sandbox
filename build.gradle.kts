@@ -308,6 +308,37 @@ val generateDmnModel = tasks.register<Exec>("generateDmnModel") {
     outputs.dir("services/todo-service/build/generated/dmn")
 }
 
+val quintCheck = tasks.register<Exec>("quintCheck") {
+    description = "Typechecks, tests, and simulates the Quint formal specification."
+    group = "verification"
+    dependsOn(npmInstall)
+    setupNodeEnvironment()
+    commandLine(npmExecutable, "run", "lint:quint")
+    inputs.file("docs/models/todo-spec.qnt")
+    inputs.file("package.json")
+    inputs.file("package-lock.json")
+    val marker = layout.buildDirectory.file("reports/quint/check.ok")
+    outputs.file(marker)
+    doLast {
+        val file = marker.get().asFile
+        file.parentFile.mkdirs()
+        file.writeText("ok\n")
+    }
+}
+
+val generateQuintTraces = tasks.register<Exec>("generateQuintTraces") {
+    description = "Generates Quint MBT ITF JSON traces for Kotlin model-based testing."
+    group = "verification"
+    dependsOn(npmInstall)
+    setupNodeEnvironment()
+    commandLine(npmExecutable, "run", "generate:quint-traces")
+    inputs.file("docs/models/todo-spec.qnt")
+    inputs.file("scripts/generate-quint-traces.mjs")
+    inputs.file("package.json")
+    inputs.file("package-lock.json")
+    outputs.dir("services/todo-service/build/generated/quint-traces")
+}
+
 val lintAsyncApi = tasks.register<Exec>("lintAsyncApi") {
     description = "Lints AsyncAPI specification using Redocly CLI."
     group = "verification"
