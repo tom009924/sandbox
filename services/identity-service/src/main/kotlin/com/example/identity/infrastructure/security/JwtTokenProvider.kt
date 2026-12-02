@@ -3,8 +3,6 @@ package com.example.identity.infrastructure.security
 import com.example.identity.application.TokenIssuer
 import com.example.identity.application.TokenResult
 import com.example.identity.domain.model.AuthenticatedUser
-import io.jsonwebtoken.Claims
-import io.jsonwebtoken.JwtException
 import io.jsonwebtoken.Jwts
 import io.jsonwebtoken.security.Keys
 import org.springframework.beans.factory.annotation.Value
@@ -13,7 +11,6 @@ import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.time.Instant
 import java.util.Date
-import java.util.UUID
 import javax.crypto.SecretKey
 
 @Component
@@ -42,29 +39,5 @@ class JwtTokenProvider(
             tokenType = "Bearer",
             expiresIn = expirationSeconds,
         )
-    }
-
-    fun generateToken(user: AuthenticatedUser): String = issueToken(user).token
-
-    fun validateAndGetPrincipal(token: String): AuthenticatedUser? = try {
-        val claims: Claims = Jwts.parser()
-            .verifyWith(key)
-            .build()
-            .parseSignedClaims(token)
-            .payload
-        val userIdStr = claims.subject
-        val username = claims.get("username", String::class.java)
-        if (userIdStr != null && username != null) {
-            AuthenticatedUser(
-                userId = UUID.fromString(userIdStr),
-                username = username,
-            )
-        } else {
-            null
-        }
-    } catch (_: JwtException) {
-        null
-    } catch (_: IllegalArgumentException) {
-        null
     }
 }

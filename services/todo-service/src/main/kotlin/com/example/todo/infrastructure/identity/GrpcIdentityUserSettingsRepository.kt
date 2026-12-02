@@ -39,13 +39,6 @@ class GrpcIdentityUserSettingsRepository(
         if (ex.status.code == Status.Code.NOT_FOUND) null else throw ex
     }
 
-    override fun save(userSettings: UserSettings): UserSettings {
-        throw UnsupportedOperationException(
-            "UserSettings writes are owned by identity-service; " +
-                "direct save is disabled when identity.service.enabled=true",
-        )
-    }
-
     private fun UserSettingsMessage.toDomain() = UserSettings(
         userId = UUID.fromString(userId),
         defaultPriority = defaultPriority.toDomain(),

@@ -10,7 +10,6 @@ import com.example.todo.application.TodoSubtaskService
 import com.example.todo.domain.crypto.CryptoService
 import com.example.todo.domain.crypto.TodoCryptoHandler
 import com.example.todo.domain.event.TodoEventPublisher
-import com.example.todo.domain.notification.EmailNotificationSender
 import com.example.todo.domain.repository.IdempotencyRecordRepository
 import com.example.todo.domain.repository.ProjectMemberRepository
 import com.example.todo.domain.repository.ProjectRepository
@@ -24,8 +23,6 @@ import com.example.todo.infrastructure.crypto.GrpcKeyManagementProperties
 import com.example.todo.infrastructure.identity.GrpcIdentityUserRepository
 import com.example.todo.infrastructure.identity.GrpcIdentityUserSettingsRepository
 import com.example.todo.infrastructure.identity.IdentityServiceProperties
-import com.example.todo.infrastructure.notification.EmailNotificationProperties
-import com.example.todo.infrastructure.notification.HttpEmailNotificationSender
 import com.example.todo.infrastructure.pubsub.PubSubProperties
 import com.example.todo.infrastructure.pubsub.PubSubTodoEventPublisher
 import io.grpc.ManagedChannel
@@ -43,7 +40,6 @@ import java.util.concurrent.TimeUnit
 @EnableScheduling
 @EnableConfigurationProperties(
     PubSubProperties::class,
-    EmailNotificationProperties::class,
     GrpcKeyManagementProperties::class,
     IdentityServiceProperties::class,
 )
@@ -100,12 +96,6 @@ class TodoConfiguration {
     } else {
         null
     }
-
-    @Bean
-    @ConditionalOnMissingBean(EmailNotificationSender::class)
-    fun emailNotificationSender(
-        properties: EmailNotificationProperties,
-    ): EmailNotificationSender = HttpEmailNotificationSender(properties)
 
     @Bean(destroyMethod = "close")
     @ConditionalOnMissingBean(TodoEventPublisher::class)
