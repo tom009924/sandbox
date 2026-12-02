@@ -320,6 +320,57 @@ val lintAsyncApi = tasks.register<Exec>("lintAsyncApi") {
     inputs.file("package-lock.json")
 }
 
+val tla2ToolsVersion = "1.7.4"
+val tla2ToolsJar = layout.buildDirectory.file("tools/tla2tools-$tla2ToolsVersion.jar")
+
+val downloadTla2Tools = tasks.register("downloadTla2Tools") {
+    description = "Downloads TLA+ tla2tools.jar for JVM-only TLC model checking."
+    group = "verification"
+    outputs.file(tla2ToolsJar)
+    onlyIf { !tla2ToolsJar.get().asFile.exists() }
+    doLast {
+        val target = tla2ToolsJar.get().asFile
+        target.parentFile.mkdirs()
+        val url = java.net.URI(
+            "https://github.com/tlaplus/tlaplus/releases/download/v$tla2ToolsVersion/tla2tools.jar",
+        ).toURL()
+        url.openStream().use { input ->
+            target.outputStream().use { output -> input.copyTo(output) }
+        }
+    }
+}
+
+val tlcCheck = tasks.register<JavaExec>("tlcCheck") {
+    description = "Exhaustively model-checks docs/models/TodoSpec.tla using TLC (100% JVM/Gradle)."
+    group = "verification"
+    dependsOn(downloadTla2Tools)
+    classpath = files(tla2ToolsJar)
+    mainClass.set("tlc2.TLC")
+    jvmArgs("-Xmx256m", "-XX:+UseParallelGC")
+    val metaDir = layout.buildDirectory.dir("tmp/tlc-states")
+    val marker = layout.buildDirectory.file("reports/tlc/check.ok")
+    args(
+        "-deadlock",
+        "-nowarning",
+        "-workers",
+        "auto",
+        "-cleanup",
+        "-metadir",
+        metaDir.get().asFile.absolutePath,
+        "-config",
+        file("docs/models/TodoSpec.cfg").absolutePath,
+        file("docs/models/TodoSpec.tla").absolutePath,
+    )
+    inputs.file("docs/models/TodoSpec.tla")
+    inputs.file("docs/models/TodoSpec.cfg")
+    outputs.file(marker)
+    doLast {
+        val file = marker.get().asFile
+        file.parentFile.mkdirs()
+        file.writeText("ok\n")
+    }
+}
+
 // Root convenience aggregate tasks
 tasks.register("detekt") {
     description = "Runs Detekt across all Kotlin modules."
