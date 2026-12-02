@@ -55,7 +55,7 @@ class TodoIdempotencyHandler(
                             key = key,
                             requestFingerprint = fingerprint,
                             response = todo,
-                            expiresAt = now.plus(RETENTION),
+                            expiresAt = now.plus(Duration.ofHours(RETENTION_HOURS)),
                         ),
                     )
                     todo
@@ -100,6 +100,6 @@ class TodoIdempotencyHandler(
         const val HEX_BYTE_WIDTH = 2
         const val LOCK_STRIPES = 64
         const val STRIPE_HASH_PRIME = 31
-        val RETENTION: Duration = Duration.ofHours(24)
+        const val RETENTION_HOURS = 24L
     }
 }

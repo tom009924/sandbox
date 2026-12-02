@@ -207,15 +207,10 @@ class ProjectServiceTest {
         override fun findAllByIdIn(ids: Collection<UUID>): List<User> =
             ids.mapNotNull { storage[it] }
 
-        override fun findAll(): List<User> = storage.values.toList()
-
         override fun findByUsername(username: String): User? =
             storage.values.find { it.username == username }
 
-        override fun existsByUsername(username: String): Boolean =
-            storage.values.any { it.username == username }
-
-        override fun save(user: User): User {
+        fun save(user: User): User {
             val id = user.id ?: UUID.randomUUID()
             val saved = user.copy(id = id)
             storage[id] = saved
@@ -223,10 +218,6 @@ class ProjectServiceTest {
         }
 
         override fun count(): Long = storage.size.toLong()
-
-        override fun deleteAll() {
-            storage.clear()
-        }
     }
 
     private class InMemoryTodoRepository : TodoRepository {

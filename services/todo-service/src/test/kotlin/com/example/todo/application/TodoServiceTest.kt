@@ -715,7 +715,7 @@ class TodoServiceTest {
 
         override fun findByUserId(userId: UUID): UserSettings? = storage[userId]
 
-        override fun save(userSettings: UserSettings): UserSettings {
+        fun save(userSettings: UserSettings): UserSettings {
             storage[userSettings.userId] = userSettings
             return userSettings
         }
