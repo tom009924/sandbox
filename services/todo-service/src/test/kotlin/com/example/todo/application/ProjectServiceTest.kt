@@ -3,6 +3,7 @@ package com.example.todo.application
 import com.example.todo.domain.exception.LastProjectOwnerException
 import com.example.todo.domain.exception.ProjectForbiddenException
 import com.example.todo.domain.exception.ProjectMemberAlreadyExistsException
+import com.example.todo.domain.exception.ProjectMemberHasAssignedTodosException
 import com.example.todo.domain.exception.ProjectNotFoundException
 import com.example.todo.domain.exception.UserNotFoundException
 import com.example.todo.domain.model.Project
@@ -146,6 +147,32 @@ class ProjectServiceTest {
         }
 
         service.removeMember(projectId, memberId, memberId)
+        assertEquals(1, service.listMembers(projectId, ownerId).size)
+    }
+
+    @Test
+    fun `removeMember rejects removal while member is assigned to project todos`() {
+        val project = service.create(ownerId, "Team", null)
+        val projectId = requireNotNull(project.id)
+        service.addMember(projectId, ownerId, "bob", ProjectRole.MEMBER)
+        val assignedTodo = todoRepository.save(
+            Todo(
+                userId = ownerId,
+                title = "Assigned Task",
+                projectId = projectId,
+                assigneeId = memberId,
+            ),
+        )
+
+        assertThrows<ProjectMemberHasAssignedTodosException> {
+            service.removeMember(projectId, ownerId, memberId)
+        }
+        assertThrows<ProjectMemberHasAssignedTodosException> {
+            service.removeMember(projectId, memberId, memberId)
+        }
+
+        todoRepository.save(assignedTodo.copy(assigneeId = null))
+        service.removeMember(projectId, ownerId, memberId)
         assertEquals(1, service.listMembers(projectId, ownerId).size)
     }
 
