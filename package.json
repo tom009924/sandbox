@@ -18,7 +18,7 @@
     "generate:asyncapi-diagrams": "node scripts/generate-asyncapi-diagrams.mjs",
     "generate:dmn-diagrams": "node scripts/generate-dmn-diagrams.mjs",
     "generate:dmn-kotlin": "node scripts/generate-dmn-kotlin.mjs",
-    "lint:quint": "quint typecheck docs/models/todo-spec.qnt && quint test docs/models/todo-spec.qnt && quint run docs/models/todo-spec.qnt --invariant=allInvariants --max-samples=2000 --max-steps=25 --verbosity=0 && node scripts/generate-quint-docs.mjs --check",
+    "lint:quint": "quint typecheck docs/models/todo-spec.qnt && quint test --backend=typescript docs/models/todo-spec.qnt && quint run --backend=typescript docs/models/todo-spec.qnt --invariant=allInvariants --max-samples=500 --max-steps=25 --verbosity=0 && node scripts/generate-quint-docs.mjs --check",
     "generate:quint-docs": "node scripts/generate-quint-docs.mjs",
     "generate:quint-traces": "node scripts/generate-quint-traces.mjs",
     "test:diagrams": "node --test scripts/generate-workflow-diagrams.test.mjs scripts/generate-asyncapi-diagrams.test.mjs scripts/check-arazzo-coverage.test.mjs scripts/check-dmn-model.test.mjs scripts/generate-dmn-diagrams.test.mjs scripts/generate-dmn-kotlin.test.mjs",

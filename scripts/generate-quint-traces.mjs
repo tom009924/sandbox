@@ -33,6 +33,7 @@ for (const seed of RANDOM_SEEDS) {
     quintBin,
     [
       "run",
+      "--backend=typescript",
       specPath,
       "--mbt",
       `--seed=${seed}`,
@@ -53,6 +54,7 @@ for (const code of WITNESS_CODES) {
       quintBin,
       [
         "run",
+        "--backend=typescript",
         specPath,
         "--mbt",
         "--seed=42",

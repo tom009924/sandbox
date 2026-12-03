@@ -218,6 +218,7 @@ function generateTestTraces() {
       [
         ...prefixArgs,
         "test",
+        "--backend=typescript",
         specPath,
         `--out-itf=${path.join(tmpDir, "{test}_{seq}.itf.json")}`,
         "--verbosity=0",
