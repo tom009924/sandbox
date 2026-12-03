@@ -508,6 +508,8 @@ workflows:
             assigneeId: "{$steps.registerProjectMember.outputs.memberId}"
         successCriteria:
           - condition: $statusCode == 201
+        outputs:
+          projectTodoId: $response.body#/id
 
       - stepId: listProjectTodos
         description: List Todos filtered by projectId and assigneeId
@@ -522,6 +524,24 @@ workflows:
           - name: assigneeId
             in: query
             value: "{$steps.registerProjectMember.outputs.memberId}"
+        successCriteria:
+          - condition: $statusCode == 200
+
+      - stepId: unassignProjectTodo
+        description: Unassign the collaborator from the project Todo before removing membership
+        operationId: $sourceDescriptions.publicApi.updateTodo
+        parameters:
+          - name: Authorization
+            in: header
+            value: "Bearer {$steps.loginProjectOwner.outputs.ownerToken}"
+          - name: id
+            in: path
+            value: "{$steps.createProjectTodo.outputs.projectTodoId}"
+        requestBody:
+          contentType: application/json
+          payload:
+            title: Project Scoped Task
+            completed: false
         successCriteria:
           - condition: $statusCode == 200
 

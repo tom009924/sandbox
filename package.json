@@ -18,6 +18,9 @@
     "generate:asyncapi-diagrams": "node scripts/generate-asyncapi-diagrams.mjs",
     "generate:dmn-diagrams": "node scripts/generate-dmn-diagrams.mjs",
     "generate:dmn-kotlin": "node scripts/generate-dmn-kotlin.mjs",
+    "lint:quint": "quint typecheck docs/models/todo-spec.qnt && quint test --backend=typescript docs/models/todo-spec.qnt && quint run --backend=typescript docs/models/todo-spec.qnt --invariant=allInvariants --max-samples=500 --max-steps=25 --verbosity=0 && node scripts/generate-quint-docs.mjs --check",
+    "generate:quint-docs": "node scripts/generate-quint-docs.mjs",
+    "generate:quint-traces": "node scripts/generate-quint-traces.mjs",
     "test:diagrams": "node --test scripts/generate-workflow-diagrams.test.mjs scripts/generate-asyncapi-diagrams.test.mjs scripts/check-arazzo-coverage.test.mjs scripts/check-dmn-model.test.mjs scripts/generate-dmn-diagrams.test.mjs scripts/generate-dmn-kotlin.test.mjs",
     "check:diagrams": "npm run test:diagrams && node scripts/generate-workflow-diagrams.mjs --check && node scripts/generate-asyncapi-diagrams.mjs --check && node scripts/generate-dmn-diagrams.mjs --check",
     "lint:arazzo": "REDOCLY_SUPPRESS_UPDATE_NOTICE=true redocly lint docs/workflows/*.arazzo.yaml && npm run check:diagrams && node scripts/check-arazzo-coverage.mjs",
@@ -41,6 +44,7 @@
     "usage:session": "ccusage session -O"
   },
   "devDependencies": {
+    "@informalsystems/quint": "^0.35.0",
     "@jentic/arazzo-ui": "^1.0.0-alpha.32",
     "@redocly/cli": "^2.71.0",
     "yaml": "^2.9.1"
