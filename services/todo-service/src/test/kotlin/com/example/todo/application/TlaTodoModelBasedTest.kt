@@ -1,0 +1,424 @@
+package com.example.todo.application
+
+import com.example.todo.domain.event.TodoEvent
+import com.example.todo.domain.event.TodoEventPublisher
+import com.example.todo.domain.exception.ActiveTodosLimitExceededException
+import com.example.todo.domain.exception.IdempotencyConflictException
+import com.example.todo.domain.exception.InvalidTodoAssigneeException
+import com.example.todo.domain.exception.LastProjectOwnerException
+import com.example.todo.domain.exception.ProjectForbiddenException
+import com.example.todo.domain.exception.ProjectMemberAlreadyExistsException
+import com.example.todo.domain.exception.ProjectMemberHasAssignedTodosException
+import com.example.todo.domain.exception.ProjectMemberNotFoundException
+import com.example.todo.domain.exception.ProjectNotFoundException
+import com.example.todo.domain.exception.TodoNotFoundException
+import com.example.todo.domain.model.IdempotencyRecord
+import com.example.todo.domain.model.Project
+import com.example.todo.domain.model.ProjectMember
+import com.example.todo.domain.model.ProjectRole
+import com.example.todo.domain.model.Todo
+import com.example.todo.domain.model.TodoPriority
+import com.example.todo.domain.model.User
+import com.example.todo.domain.model.UserSettings
+import com.example.todo.domain.repository.IdempotencyRecordRepository
+import com.example.todo.domain.repository.ProjectMemberRepository
+import com.example.todo.domain.repository.ProjectRepository
+import com.example.todo.domain.repository.TodoRepository
+import com.example.todo.domain.repository.UserRepository
+import com.example.todo.domain.repository.UserSettingsRepository
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.UUID
+
+/**
+ * Replays shortest-path TLC witness traces (generated from docs/models/TodoSpec.tla
+ * via Gradle :generateTlaTraces, 100% JVM) against TodoService and ProjectService
+ * to prevent specification drift.
+ */
+@Suppress("TooManyFunctions")
+class TlaTodoModelBasedTest {
+    private val objectMapper = ObjectMapper()
+
+    @Test
+    fun `implementation matches TLA+ shortest-path witness traces for every critical business rule`() {
+        val tracesDir = locateTracesDir()
+        val witnessTraces = Files.list(tracesDir).use { stream ->
+            stream
+                .filter { it.fileName.toString().startsWith("witness-") && it.fileName.toString().endsWith(".json") }
+                .sorted()
+                .toList()
+        }
+        check(witnessTraces.isNotEmpty()) {
+            "No TLA+ witness traces found in $tracesDir. Run ./gradlew :generateTlaTraces first."
+        }
+        for (traceFile in witnessTraces) {
+            replayTrace(traceFile)
+        }
+    }
+
+    private fun locateTracesDir(): Path {
+        val fromProp = System.getProperty("tla.traces.dir")?.let { Path.of(it) }
+        val candidates = listOfNotNull(
+            fromProp,
+            Path.of("build/generated/tla-traces"),
+            Path.of("services/todo-service/build/generated/tla-traces"),
+        )
+        return candidates.firstOrNull { Files.isDirectory(it) }
+            ?: error(
+                "Could not locate TLA+ generated traces directory from ${Path.of("").toAbsolutePath()}. " +
+                    "Run ./gradlew :generateTlaTraces first.",
+            )
+    }
+
+    private fun replayTrace(traceFile: Path) {
+        val root = objectMapper.readTree(traceFile.toFile())
+        val rule = root["rule"].asText()
+        val steps = root["steps"]
+        val harness = ReplayHarness()
+
+        for (i in 0 until steps.size()) {
+            val step = steps[i]
+            val expectedStatus = step["httpStatus"].asInt()
+            val expectedCode = step["code"].asText()
+            val actual = harness.execute(step)
+
+            val context = "rule=$rule step=${i + 1} op=${step["operation"].asText()} step=$step"
+            assertEquals(expectedStatus, actual.httpStatus, "HTTP status drift at $context")
+            assertEquals(expectedCode, actual.code, "Outcome code drift at $context")
+        }
+    }
+
+    private data class Outcome(
+        val httpStatus: Int,
+        val code: String,
+    )
+
+    private class ReplayHarness {
+        private val clock = MutableClock(Instant.parse("2025-04-18T00:00:00Z"))
+        private val projectRepository = InMemoryProjectRepository()
+        private val projectMemberRepository = InMemoryProjectMemberRepository()
+        private val userRepository = InMemoryUserRepository()
+        private val todoRepository = InMemoryTodoRepository()
+        private val idempotencyRepository = InMemoryIdempotencyRecordRepository()
+        private val userSettingsRepository = InMemoryUserSettingsRepository()
+        private val eventPublisher = NoOpTodoEventPublisher()
+
+        private val projectService = ProjectService(
+            projectRepository = projectRepository,
+            projectMemberRepository = projectMemberRepository,
+            userRepository = userRepository,
+            todoRepository = todoRepository,
+            clock = clock,
+        )
+        private val todoService = TodoService(
+            todoRepository = todoRepository,
+            idempotencyRecordRepository = idempotencyRepository,
+            todoEventPublisher = eventPublisher,
+            clock = clock,
+            userSettingsRepository = userSettingsRepository,
+            projectMemberRepository = projectMemberRepository,
+        )
+
+        private val userIds: Map<String, UUID> = listOf("alice", "bob").associateWith { name ->
+            val id = UUID.randomUUID()
+            userRepository.save(User(id = id, username = name, passwordHash = "hash"))
+            id
+        }
+        private val projectIds = mutableMapOf<Int, UUID>()
+        private val todoIds = mutableMapOf<Int, UUID>()
+
+        @Suppress("CyclomaticComplexMethod", "LongMethod")
+        fun execute(step: JsonNode): Outcome {
+            val op = step["operation"].asText()
+            if (op == "advanceTime") {
+                clock.advanceHours(24)
+                return Outcome(0, "TICK")
+            }
+
+            val actorId = userIds.getValue(step["actor"].asText())
+            val pid = step["pid"].asInt()
+            val tid = step["tid"].asInt()
+            val target = step["target"].asText().takeIf { it != "NONE" }
+            val assignee = step["assignee"].asText().takeIf { it != "NONE" }
+            val key = step["key"].asText()
+            val completed = step["completed"].asBoolean()
+            val payload = step["payload"].asInt()
+            val limit = step["limit"].asInt().takeIf { it > 0 }
+
+            return try {
+                when (op) {
+                    "updateUserSettings" -> {
+                        val current = userSettingsRepository.findByUserId(actorId) ?: UserSettings.defaultFor(actorId)
+                        userSettingsRepository.save(current.copy(maxActiveTodos = limit))
+                        Outcome(200, "OK")
+                    }
+                    "createProject" -> {
+                        val created = projectService.create(actorId, "Project-$pid", null)
+                        projectIds[pid] = requireNotNull(created.id)
+                        Outcome(201, "CREATED")
+                    }
+                    "deleteProject" -> {
+                        projectService.delete(resolveProjectUuid(pid), actorId)
+                        projectIds.remove(pid)
+                        Outcome(204, "DELETED")
+                    }
+                    "addProjectMember" -> {
+                        val role = ProjectRole.valueOf(step["role"].asText())
+                        projectService.addMember(resolveProjectUuid(pid), actorId, requireNotNull(target), role)
+                        Outcome(201, "ADDED")
+                    }
+                    "removeProjectMember" -> {
+                        projectService.removeMember(
+                            resolveProjectUuid(pid),
+                            actorId,
+                            userIds.getValue(requireNotNull(target)),
+                        )
+                        Outcome(204, "REMOVED")
+                    }
+                    "createTodo" -> {
+                        val created = todoService.createIdempotent(
+                            userId = actorId,
+                            key = key,
+                            command = TodoCommand(
+                                title = "Todo-$payload",
+                                completed = completed,
+                                projectId = pid.takeIf { it > 0 }?.let { resolveProjectUuid(it) },
+                                assigneeId = assignee?.let { userIds.getValue(it) },
+                            ),
+                        )
+                        val createdId = requireNotNull(created.id)
+                        if (todoIds.values.contains(createdId)) {
+                            Outcome(201, "IDEMPOTENCY_REPLAY")
+                        } else {
+                            todoIds[tid] = createdId
+                            Outcome(201, "CREATED")
+                        }
+                    }
+                    "updateTodo" -> {
+                        todoService.update(
+                            id = resolveTodoUuid(tid),
+                            userId = actorId,
+                            command = TodoCommand(
+                                title = "Todo-$payload",
+                                completed = completed,
+                                assigneeId = assignee?.let { userIds.getValue(it) },
+                            ),
+                        )
+                        Outcome(200, "UPDATED")
+                    }
+                    "deleteTodo" -> {
+                        todoService.delete(resolveTodoUuid(tid), actorId)
+                        todoIds.remove(tid)
+                        Outcome(204, "DELETED")
+                    }
+                    else -> error("Unsupported TLA+ operation: $op")
+                }
+            } catch (_: ProjectNotFoundException) {
+                Outcome(404, "PROJECT_NOT_FOUND")
+            } catch (_: ProjectForbiddenException) {
+                Outcome(403, "PROJECT_FORBIDDEN")
+            } catch (_: ProjectMemberAlreadyExistsException) {
+                Outcome(409, "MEMBER_ALREADY_EXISTS")
+            } catch (_: ProjectMemberNotFoundException) {
+                Outcome(404, "MEMBER_NOT_FOUND")
+            } catch (_: LastProjectOwnerException) {
+                Outcome(409, "LAST_PROJECT_OWNER")
+            } catch (_: ProjectMemberHasAssignedTodosException) {
+                Outcome(409, "MEMBER_HAS_ASSIGNED_TODOS")
+            } catch (_: IdempotencyConflictException) {
+                Outcome(409, "IDEMPOTENCY_CONFLICT")
+            } catch (_: InvalidTodoAssigneeException) {
+                Outcome(400, "INVALID_ASSIGNEE")
+            } catch (_: ActiveTodosLimitExceededException) {
+                Outcome(400, "ACTIVE_LIMIT_EXCEEDED")
+            } catch (_: TodoNotFoundException) {
+                Outcome(404, "TODO_NOT_FOUND")
+            }
+        }
+
+        private fun resolveProjectUuid(pid: Int): UUID =
+            projectIds[pid] ?: UUID.nameUUIDFromBytes("missing-project-$pid".toByteArray())
+
+        private fun resolveTodoUuid(tid: Int): UUID =
+            todoIds[tid] ?: UUID.nameUUIDFromBytes("missing-todo-$tid".toByteArray())
+    }
+
+    private class MutableClock(
+        private var current: Instant,
+    ) : Clock() {
+        fun advanceHours(hours: Long) {
+            current = current.plus(Duration.ofHours(hours))
+        }
+
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+
+        override fun withZone(zone: ZoneId): Clock = this
+
+        override fun instant(): Instant = current
+    }
+
+    private class InMemoryProjectRepository : ProjectRepository {
+        private val storage = linkedMapOf<UUID, Project>()
+
+        override fun save(project: Project): Project {
+            val id = project.id ?: UUID.randomUUID()
+            val saved = project.copy(id = id)
+            storage[id] = saved
+            return saved
+        }
+
+        override fun findById(id: UUID): Project? = storage[id]
+
+        override fun findAllByIdIn(ids: Collection<UUID>): List<Project> = ids.mapNotNull { storage[it] }
+
+        override fun deleteById(id: UUID) {
+            storage.remove(id)
+        }
+    }
+
+    private class InMemoryProjectMemberRepository : ProjectMemberRepository {
+        private val storage = mutableListOf<ProjectMember>()
+
+        override fun save(member: ProjectMember): ProjectMember {
+            storage.removeIf { it.projectId == member.projectId && it.userId == member.userId }
+            storage.add(member)
+            return member
+        }
+
+        override fun findByProjectIdAndUserId(projectId: UUID, userId: UUID): ProjectMember? =
+            storage.find { it.projectId == projectId && it.userId == userId }
+
+        override fun findAllByProjectId(projectId: UUID): List<ProjectMember> =
+            storage.filter { it.projectId == projectId }
+
+        override fun findAllByUserId(userId: UUID): List<ProjectMember> =
+            storage.filter { it.userId == userId }
+
+        override fun countByProjectIdAndRole(projectId: UUID, role: ProjectRole): Long =
+            storage.count { it.projectId == projectId && it.role == role }.toLong()
+
+        override fun deleteByProjectIdAndUserId(projectId: UUID, userId: UUID) {
+            storage.removeIf { it.projectId == projectId && it.userId == userId }
+        }
+
+        override fun deleteAllByProjectId(projectId: UUID) {
+            storage.removeIf { it.projectId == projectId }
+        }
+    }
+
+    private class InMemoryUserRepository : UserRepository {
+        private val storage = linkedMapOf<UUID, User>()
+
+        override fun findById(id: UUID): User? = storage[id]
+
+        override fun findAllByIdIn(ids: Collection<UUID>): List<User> = ids.mapNotNull { storage[it] }
+
+        override fun findByUsername(username: String): User? = storage.values.find { it.username == username }
+
+        fun save(user: User): User {
+            val id = user.id ?: UUID.randomUUID()
+            val saved = user.copy(id = id)
+            storage[id] = saved
+            return saved
+        }
+
+        override fun count(): Long = storage.size.toLong()
+    }
+
+    private class InMemoryIdempotencyRecordRepository : IdempotencyRecordRepository {
+        private val storage = linkedMapOf<Pair<UUID, String>, IdempotencyRecord>()
+
+        override fun findByUserIdAndKey(userId: UUID, key: String): IdempotencyRecord? = storage[userId to key]
+
+        override fun save(record: IdempotencyRecord) {
+            storage[record.userId to record.key] = record
+        }
+
+        override fun deleteExpiredBefore(instant: Instant) {
+            storage.entries.removeIf { !it.value.expiresAt.isAfter(instant) }
+        }
+    }
+
+    private class InMemoryUserSettingsRepository : UserSettingsRepository {
+        private val storage = linkedMapOf<UUID, UserSettings>()
+
+        override fun findByUserId(userId: UUID): UserSettings? = storage[userId]
+
+        fun save(userSettings: UserSettings): UserSettings {
+            storage[userSettings.userId] = userSettings
+            return userSettings
+        }
+    }
+
+    private class NoOpTodoEventPublisher : TodoEventPublisher {
+        override fun publish(event: TodoEvent) = Unit
+    }
+
+    @Suppress("TooManyFunctions")
+    private class InMemoryTodoRepository : TodoRepository {
+        private val todos = linkedMapOf<UUID, Todo>()
+
+        override fun findAll(): List<Todo> = todos.values.toList()
+
+        override fun findAllByUserId(
+            userId: UUID,
+            completed: Boolean?,
+            priority: TodoPriority?,
+            tag: String?,
+        ): List<Todo> = todos.values.filter { todo ->
+            todo.userId == userId &&
+                (completed == null || todo.completed == completed) &&
+                (priority == null || todo.priority == priority) &&
+                (tag == null || tag in todo.tags)
+        }
+
+        override fun findAllByProjectId(
+            projectId: UUID,
+            completed: Boolean?,
+            priority: TodoPriority?,
+            tag: String?,
+        ): List<Todo> = todos.values.filter { todo ->
+            todo.projectId == projectId &&
+                (completed == null || todo.completed == completed) &&
+                (priority == null || todo.priority == priority) &&
+                (tag == null || tag in todo.tags)
+        }
+
+        override fun findById(id: UUID): Todo? = todos[id]
+
+        override fun findByIdAndUserId(id: UUID, userId: UUID): Todo? =
+            todos[id]?.takeIf { it.userId == userId }
+
+        override fun countByUserIdAndCompletedFalse(userId: UUID): Long =
+            todos.values.count { it.userId == userId && !it.completed }.toLong()
+
+        override fun count(): Long = todos.size.toLong()
+
+        override fun countByCompleted(completed: Boolean): Long =
+            todos.values.count { it.completed == completed }.toLong()
+
+        override fun save(todo: Todo): Todo {
+            val assignedId = todo.id ?: UUID.randomUUID()
+            val saved = todo.copy(id = assignedId)
+            todos[assignedId] = saved
+            return saved
+        }
+
+        override fun delete(todo: Todo) {
+            todos.remove(requireNotNull(todo.id))
+        }
+
+        override fun deleteAllByProjectId(projectId: UUID) {
+            todos.entries.removeIf { it.value.projectId == projectId }
+        }
+    }
+}
