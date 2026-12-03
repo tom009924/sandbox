@@ -76,6 +76,7 @@ class TodoIdempotencyHandler(
             estimatedMinutes?.toString(),
             tags.sorted().joinToString(",").ifEmpty { null },
             projectId?.toString(),
+            assigneeId?.toString(),
         )
         val digest = MessageDigest.getInstance("SHA-256")
         fields.forEach { field ->

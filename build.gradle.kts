@@ -371,6 +371,60 @@ val tlcCheck = tasks.register<JavaExec>("tlcCheck") {
     }
 }
 
+val tlaTracesDir = layout.projectDirectory.dir("services/todo-service/build/generated/tla-traces")
+val javaExecutable = File(System.getProperty("java.home"), "bin/java").absolutePath
+
+val generateTlaTraces = tasks.register<Exec>("generateTlaTraces") {
+    description = "Generates shortest-path TLC witness trace JSON files for Kotlin MBT and diagram export (100% JVM)."
+    group = "verification"
+    dependsOn(downloadTla2Tools)
+    commandLine(
+        javaExecutable,
+        file("tools/tla/TlaTool.java").absolutePath,
+        "traces",
+        rootProject.projectDir.absolutePath,
+        tla2ToolsJar.get().asFile.absolutePath,
+    )
+    inputs.file("docs/models/TodoSpec.tla")
+    inputs.file("docs/models/TodoSpec.cfg")
+    inputs.file("tools/tla/TlaTool.java")
+    outputs.dir(tlaTracesDir)
+}
+
+val generateTlaDocs = tasks.register<Exec>("generateTlaDocs") {
+    description = "Generates non-engineer agreement spec docs/models/TLA_SPEC.md from TodoSpec.tla and TLC traces."
+    group = "documentation"
+    dependsOn(generateTlaTraces)
+    commandLine(
+        javaExecutable,
+        file("tools/tla/TlaTool.java").absolutePath,
+        "docs",
+        rootProject.projectDir.absolutePath,
+        tla2ToolsJar.get().asFile.absolutePath,
+    )
+    inputs.file("docs/models/TodoSpec.tla")
+    inputs.file("tools/tla/TlaTool.java")
+    inputs.dir(tlaTracesDir)
+    outputs.file("docs/models/TLA_SPEC.md")
+}
+
+val checkTlaDocs = tasks.register<Exec>("checkTlaDocs") {
+    description = "Verifies that docs/models/TLA_SPEC.md is up to date with TodoSpec.tla and TLC traces."
+    group = "verification"
+    dependsOn(generateTlaTraces)
+    commandLine(
+        javaExecutable,
+        file("tools/tla/TlaTool.java").absolutePath,
+        "check-docs",
+        rootProject.projectDir.absolutePath,
+        tla2ToolsJar.get().asFile.absolutePath,
+    )
+    inputs.file("docs/models/TodoSpec.tla")
+    inputs.file("docs/models/TLA_SPEC.md")
+    inputs.file("tools/tla/TlaTool.java")
+    inputs.dir(tlaTracesDir)
+}
+
 // Root convenience aggregate tasks
 tasks.register("detekt") {
     description = "Runs Detekt across all Kotlin modules."

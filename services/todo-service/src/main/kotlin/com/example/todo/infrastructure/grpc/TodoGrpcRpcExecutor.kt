@@ -7,6 +7,7 @@ import com.example.todo.domain.exception.InvalidTodoAssigneeException
 import com.example.todo.domain.exception.LastProjectOwnerException
 import com.example.todo.domain.exception.ProjectForbiddenException
 import com.example.todo.domain.exception.ProjectMemberAlreadyExistsException
+import com.example.todo.domain.exception.ProjectMemberHasAssignedTodosException
 import com.example.todo.domain.exception.ProjectMemberNotFoundException
 import com.example.todo.domain.exception.ProjectNotFoundException
 import com.example.todo.domain.exception.TodoCommentForbiddenException
@@ -69,6 +70,7 @@ private fun mapExceptionToStatus(ex: RuntimeException): Status? = when (ex) {
 
     is IdempotencyConflictException,
     is ProjectMemberAlreadyExistsException,
+    is ProjectMemberHasAssignedTodosException,
     is LastProjectOwnerException,
     is UserAlreadyExistsException,
     -> Status.ALREADY_EXISTS

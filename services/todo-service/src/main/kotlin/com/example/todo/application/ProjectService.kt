@@ -5,6 +5,7 @@ import com.example.todo.domain.decision.TodoDecisionModel
 import com.example.todo.domain.exception.LastProjectOwnerException
 import com.example.todo.domain.exception.ProjectForbiddenException
 import com.example.todo.domain.exception.ProjectMemberAlreadyExistsException
+import com.example.todo.domain.exception.ProjectMemberHasAssignedTodosException
 import com.example.todo.domain.exception.ProjectMemberNotFoundException
 import com.example.todo.domain.exception.ProjectNotFoundException
 import com.example.todo.domain.exception.UserNotFoundException
@@ -166,6 +167,9 @@ class ProjectService(
         }
         if (denialException != null) {
             throw denialException
+        }
+        if (todoRepository.findAllByProjectId(projectId).any { it.assigneeId == targetUserId }) {
+            throw ProjectMemberHasAssignedTodosException(projectId, targetUserId)
         }
         projectMemberRepository.deleteByProjectIdAndUserId(projectId, targetUserId)
     }

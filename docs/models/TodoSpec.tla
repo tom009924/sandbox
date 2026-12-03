@@ -13,7 +13,7 @@ EXTENDS Naturals, FiniteSets
 CONSTANTS
     Users,        \* e.g. {"alice", "bob"}
     Keys,         \* e.g. {"k1"}
-    Payloads,     \* e.g. {1, 2}
+    Payloads,     \* e.g. {1}
     MaxProjects,  \* e.g. 1
     MaxTodos,     \* e.g. 2
     TtlHours      \* e.g. 24
@@ -33,7 +33,7 @@ VARIABLES
     projectMembers,      \* [1..MaxProjects -> SUBSET [userId: Users, role: {OWNER, MEMBER}]]
     todos,               \* Partial function: active TodoIds -> TodoRecord
     idempotencyRecords,  \* Partial function: (Users \X Keys) -> IdemRecord
-    lastResult           \* [operation: STRING, httpStatus: Nat, code: STRING]
+    lastResult           \* Structured invocation + outcome record for MBT replay & diagrams
 
 vars == <<
     now, nextProjectId, nextTodoId, maxActiveTodos,
@@ -41,7 +41,7 @@ vars == <<
 >>
 
 \* Excludes lastResult from state deduplication so TLC exhaustively checks
-\* all distinct DB states without multiplying by error outcomes.
+\* all distinct DB states without multiplying by invocation/error outcomes.
 StateView == <<
     now, nextProjectId, nextTodoId, maxActiveTodos,
     projects, projectMembers, todos, idempotencyRecords
@@ -98,9 +98,26 @@ ExceedsActiveLimit(uid, pid, currentCompleted, targetCompleted) ==
 Fingerprint(pid, assignee, completed, payloadHash) ==
     [projectId |-> pid, assigneeId |-> assignee, completed |-> completed, payloadHash |-> payloadHash]
 
-Reject(op, status, code) ==
+Outcome(op, actor, target, pid, tid, role, key, assignee, completed, payload, limit, status, code) ==
+    [
+        operation |-> op,
+        actor |-> actor,
+        target |-> target,
+        pid |-> pid,
+        tid |-> tid,
+        role |-> role,
+        key |-> key,
+        assignee |-> assignee,
+        completed |-> completed,
+        payload |-> payload,
+        limit |-> limit,
+        httpStatus |-> status,
+        code |-> code
+    ]
+
+RejectWith(res) ==
     /\ UNCHANGED <<now, nextProjectId, nextTodoId, maxActiveTodos, projects, projectMembers, todos, idempotencyRecords>>
-    /\ lastResult' = [operation |-> op, httpStatus |-> status, code |-> code]
+    /\ lastResult' = res
 
 MapPut(f, k, v) ==
     [x \in (DOMAIN f) \cup {k} |-> IF x = k THEN v ELSE f[x]]
@@ -120,7 +137,7 @@ Init ==
     /\ projectMembers = [p \in ProjectIds |-> {}]
     /\ todos = [x \in {} |-> {}]
     /\ idempotencyRecords = [x \in {} |-> {}]
-    /\ lastResult = [operation |-> "init", httpStatus |-> 0, code |-> "INIT"]
+    /\ lastResult = Outcome("init", NO_USER, NO_USER, NO_INT, NO_INT, NO_USER, NO_USER, NO_USER, FALSE, 0, NO_INT, 0, "INIT")
 
 \* ---------------------------------------------------------------------------
 \* OpenAPI Operations (1-to-1 with operationId)
@@ -129,7 +146,7 @@ Init ==
 \* PUT /api/user/settings (operationId: updateUserSettings)
 UpdateUserSettings(actor, limit) ==
     /\ maxActiveTodos' = [maxActiveTodos EXCEPT ![actor] = limit]
-    /\ lastResult' = [operation |-> "updateUserSettings", httpStatus |-> 200, code |-> "OK"]
+    /\ lastResult' = Outcome("updateUserSettings", actor, NO_USER, NO_INT, NO_INT, NO_USER, NO_USER, NO_USER, FALSE, 0, limit, 200, "OK")
     /\ UNCHANGED <<now, nextProjectId, nextTodoId, projects, projectMembers, todos, idempotencyRecords>>
 
 \* POST /api/projects (operationId: createProject)
@@ -139,68 +156,70 @@ CreateProject(actor) ==
        /\ nextProjectId' = nextProjectId + 1
        /\ projects' = projects \cup {pid}
        /\ projectMembers' = [projectMembers EXCEPT ![pid] = {[userId |-> actor, role |-> OWNER]}]
-       /\ lastResult' = [operation |-> "createProject", httpStatus |-> 201, code |-> "CREATED"]
+       /\ lastResult' = Outcome("createProject", actor, NO_USER, pid, NO_INT, OWNER, NO_USER, NO_USER, FALSE, 0, NO_INT, 201, "CREATED")
        /\ UNCHANGED <<now, nextTodoId, maxActiveTodos, todos, idempotencyRecords>>
 
 \* DELETE /api/projects/{projectId} (operationId: deleteProject)
 DeleteProject(actor, pid) ==
     IF pid \notin projects \/ ~IsProjectMember(pid, actor) THEN
-        Reject("deleteProject", 404, "PROJECT_NOT_FOUND")
+        RejectWith(Outcome("deleteProject", actor, NO_USER, pid, NO_INT, NO_USER, NO_USER, NO_USER, FALSE, 0, NO_INT, 404, "PROJECT_NOT_FOUND"))
     ELSE IF ~IsProjectOwner(pid, actor) THEN
-        Reject("deleteProject", 403, "PROJECT_FORBIDDEN")
+        RejectWith(Outcome("deleteProject", actor, NO_USER, pid, NO_INT, NO_USER, NO_USER, NO_USER, FALSE, 0, NO_INT, 403, "PROJECT_FORBIDDEN"))
     ELSE
         /\ projects' = projects \ {pid}
         /\ projectMembers' = [projectMembers EXCEPT ![pid] = {}]
         /\ todos' = [tid \in { t \in DOMAIN todos : todos[t].projectId /= pid } |-> todos[tid]]
-        /\ lastResult' = [operation |-> "deleteProject", httpStatus |-> 204, code |-> "DELETED"]
+        /\ lastResult' = Outcome("deleteProject", actor, NO_USER, pid, NO_INT, NO_USER, NO_USER, NO_USER, FALSE, 0, NO_INT, 204, "DELETED")
         /\ UNCHANGED <<now, nextProjectId, nextTodoId, maxActiveTodos, idempotencyRecords>>
 
 \* POST /api/projects/{projectId}/members (operationId: addProjectMember)
 AddProjectMember(actor, pid, target, role) ==
     IF pid \notin projects \/ ~IsProjectMember(pid, actor) THEN
-        Reject("addProjectMember", 404, "PROJECT_NOT_FOUND")
+        RejectWith(Outcome("addProjectMember", actor, target, pid, NO_INT, role, NO_USER, NO_USER, FALSE, 0, NO_INT, 404, "PROJECT_NOT_FOUND"))
     ELSE IF ~IsProjectOwner(pid, actor) THEN
-        Reject("addProjectMember", 403, "PROJECT_FORBIDDEN")
+        RejectWith(Outcome("addProjectMember", actor, target, pid, NO_INT, role, NO_USER, NO_USER, FALSE, 0, NO_INT, 403, "PROJECT_FORBIDDEN"))
     ELSE IF IsProjectMember(pid, target) THEN
-        Reject("addProjectMember", 409, "MEMBER_ALREADY_EXISTS")
+        RejectWith(Outcome("addProjectMember", actor, target, pid, NO_INT, role, NO_USER, NO_USER, FALSE, 0, NO_INT, 409, "MEMBER_ALREADY_EXISTS"))
     ELSE
         /\ projectMembers' = [projectMembers EXCEPT ![pid] = @ \cup {[userId |-> target, role |-> role]}]
-        /\ lastResult' = [operation |-> "addProjectMember", httpStatus |-> 201, code |-> "ADDED"]
+        /\ lastResult' = Outcome("addProjectMember", actor, target, pid, NO_INT, role, NO_USER, NO_USER, FALSE, 0, NO_INT, 201, "ADDED")
         /\ UNCHANGED <<now, nextProjectId, nextTodoId, maxActiveTodos, projects, todos, idempotencyRecords>>
 
 \* DELETE /api/projects/{projectId}/members/{userId} (operationId: removeProjectMember)
+\* Rejects removal with 409 if the target user is the last owner or still assigned to any Todo in the project.
 RemoveProjectMember(actor, pid, target) ==
     IF pid \notin projects \/ ~IsProjectMember(pid, actor) THEN
-        Reject("removeProjectMember", 404, "PROJECT_NOT_FOUND")
+        RejectWith(Outcome("removeProjectMember", actor, target, pid, NO_INT, NO_USER, NO_USER, NO_USER, FALSE, 0, NO_INT, 404, "PROJECT_NOT_FOUND"))
     ELSE IF actor /= target /\ ~IsProjectOwner(pid, actor) THEN
-        Reject("removeProjectMember", 403, "PROJECT_FORBIDDEN")
+        RejectWith(Outcome("removeProjectMember", actor, target, pid, NO_INT, NO_USER, NO_USER, NO_USER, FALSE, 0, NO_INT, 403, "PROJECT_FORBIDDEN"))
     ELSE IF ~IsProjectMember(pid, target) THEN
-        Reject("removeProjectMember", 404, "MEMBER_NOT_FOUND")
+        RejectWith(Outcome("removeProjectMember", actor, target, pid, NO_INT, NO_USER, NO_USER, NO_USER, FALSE, 0, NO_INT, 404, "MEMBER_NOT_FOUND"))
     ELSE IF IsProjectOwner(pid, target) /\ OwnerCount(pid) <= 1 THEN
-        Reject("removeProjectMember", 409, "LAST_PROJECT_OWNER")
+        RejectWith(Outcome("removeProjectMember", actor, target, pid, NO_INT, NO_USER, NO_USER, NO_USER, FALSE, 0, NO_INT, 409, "LAST_PROJECT_OWNER"))
     ELSE IF HasAssignedTodosInProject(pid, target) THEN
-        Reject("removeProjectMember", 409, "MEMBER_HAS_ASSIGNED_TODOS")
+        RejectWith(Outcome("removeProjectMember", actor, target, pid, NO_INT, NO_USER, NO_USER, NO_USER, FALSE, 0, NO_INT, 409, "MEMBER_HAS_ASSIGNED_TODOS"))
     ELSE
         /\ projectMembers' = [projectMembers EXCEPT ![pid] = { m \in @ : m.userId /= target }]
-        /\ lastResult' = [operation |-> "removeProjectMember", httpStatus |-> 204, code |-> "REMOVED"]
+        /\ lastResult' = Outcome("removeProjectMember", actor, target, pid, NO_INT, NO_USER, NO_USER, NO_USER, FALSE, 0, NO_INT, 204, "REMOVED")
         /\ UNCHANGED <<now, nextProjectId, nextTodoId, maxActiveTodos, projects, todos, idempotencyRecords>>
 
 \* POST /api/todos (operationId: createTodo)
+\* Combines 24h idempotency (replay/conflict), project membership, assignee validation, and personal active-todo limit.
 CreateTodo(actor, key, pid, assignee, completed, payloadHash) ==
     LET fp == Fingerprint(pid, assignee, completed, payloadHash)
         k == <<actor, key>>
         hasActive == k \in DOMAIN idempotencyRecords /\ idempotencyRecords[k].expiresAt > now
     IN
     IF hasActive /\ idempotencyRecords[k].fingerprint = fp THEN
-        Reject("createTodo", 201, "IDEMPOTENCY_REPLAY")
+        RejectWith(Outcome("createTodo", actor, NO_USER, pid, idempotencyRecords[k].todoId, NO_USER, key, assignee, completed, payloadHash, NO_INT, 201, "IDEMPOTENCY_REPLAY"))
     ELSE IF hasActive /\ idempotencyRecords[k].fingerprint /= fp THEN
-        Reject("createTodo", 409, "IDEMPOTENCY_CONFLICT")
+        RejectWith(Outcome("createTodo", actor, NO_USER, pid, NO_INT, NO_USER, key, assignee, completed, payloadHash, NO_INT, 409, "IDEMPOTENCY_CONFLICT"))
     ELSE IF pid /= NO_INT /\ (pid \notin projects \/ ~IsProjectMember(pid, actor)) THEN
-        Reject("createTodo", 404, "PROJECT_NOT_FOUND")
+        RejectWith(Outcome("createTodo", actor, NO_USER, pid, NO_INT, NO_USER, key, assignee, completed, payloadHash, NO_INT, 404, "PROJECT_NOT_FOUND"))
     ELSE IF ~IsAssigneeValid(pid, assignee) THEN
-        Reject("createTodo", 400, "INVALID_ASSIGNEE")
+        RejectWith(Outcome("createTodo", actor, NO_USER, pid, NO_INT, NO_USER, key, assignee, completed, payloadHash, NO_INT, 400, "INVALID_ASSIGNEE"))
     ELSE IF ExceedsActiveLimit(actor, pid, TRUE, completed) THEN
-        Reject("createTodo", 400, "ACTIVE_LIMIT_EXCEEDED")
+        RejectWith(Outcome("createTodo", actor, NO_USER, pid, NO_INT, NO_USER, key, assignee, completed, payloadHash, NO_INT, 400, "ACTIVE_LIMIT_EXCEEDED"))
     ELSE
         /\ nextTodoId <= MaxTodos
         /\ LET tid == nextTodoId
@@ -221,40 +240,40 @@ CreateTodo(actor, key, pid, assignee, completed, payloadHash) ==
            /\ nextTodoId' = nextTodoId + 1
            /\ todos' = MapPut(todos, tid, newTodo)
            /\ idempotencyRecords' = MapPut(idempotencyRecords, k, newRec)
-           /\ lastResult' = [operation |-> "createTodo", httpStatus |-> 201, code |-> "CREATED"]
+           /\ lastResult' = Outcome("createTodo", actor, NO_USER, pid, tid, NO_USER, key, assignee, completed, payloadHash, NO_INT, 201, "CREATED")
            /\ UNCHANGED <<now, nextProjectId, maxActiveTodos, projects, projectMembers>>
 
 \* PUT /api/todos/{id} (operationId: updateTodo)
 UpdateTodo(actor, tid, assignee, completed, payloadHash) ==
     IF ~CanAccessTodo(tid, actor) THEN
-        Reject("updateTodo", 404, "TODO_NOT_FOUND")
+        RejectWith(Outcome("updateTodo", actor, NO_USER, NO_INT, tid, NO_USER, NO_USER, assignee, completed, payloadHash, NO_INT, 404, "TODO_NOT_FOUND"))
     ELSE
         LET cur == todos[tid] IN
         IF ~IsAssigneeValid(cur.projectId, assignee) THEN
-            Reject("updateTodo", 400, "INVALID_ASSIGNEE")
+            RejectWith(Outcome("updateTodo", actor, NO_USER, cur.projectId, tid, NO_USER, NO_USER, assignee, completed, payloadHash, NO_INT, 400, "INVALID_ASSIGNEE"))
         ELSE IF ExceedsActiveLimit(actor, cur.projectId, cur.completed, completed) THEN
-            Reject("updateTodo", 400, "ACTIVE_LIMIT_EXCEEDED")
+            RejectWith(Outcome("updateTodo", actor, NO_USER, cur.projectId, tid, NO_USER, NO_USER, assignee, completed, payloadHash, NO_INT, 400, "ACTIVE_LIMIT_EXCEEDED"))
         ELSE
             /\ todos' = [todos EXCEPT ![tid] = [
                    cur EXCEPT !.assigneeId = assignee, !.completed = completed, !.payloadHash = payloadHash
                ]]
-            /\ lastResult' = [operation |-> "updateTodo", httpStatus |-> 200, code |-> "UPDATED"]
+            /\ lastResult' = Outcome("updateTodo", actor, NO_USER, cur.projectId, tid, NO_USER, NO_USER, assignee, completed, payloadHash, NO_INT, 200, "UPDATED")
             /\ UNCHANGED <<now, nextProjectId, nextTodoId, maxActiveTodos, projects, projectMembers, idempotencyRecords>>
 
 \* DELETE /api/todos/{id} (operationId: deleteTodo)
 DeleteTodo(actor, tid) ==
     IF ~CanAccessTodo(tid, actor) THEN
-        Reject("deleteTodo", 404, "TODO_NOT_FOUND")
+        RejectWith(Outcome("deleteTodo", actor, NO_USER, NO_INT, tid, NO_USER, NO_USER, NO_USER, FALSE, 0, NO_INT, 404, "TODO_NOT_FOUND"))
     ELSE
         /\ todos' = MapRemove(todos, tid)
-        /\ lastResult' = [operation |-> "deleteTodo", httpStatus |-> 204, code |-> "DELETED"]
+        /\ lastResult' = Outcome("deleteTodo", actor, NO_USER, NO_INT, tid, NO_USER, NO_USER, NO_USER, FALSE, 0, NO_INT, 204, "DELETED")
         /\ UNCHANGED <<now, nextProjectId, nextTodoId, maxActiveTodos, projects, projectMembers, idempotencyRecords>>
 
 \* Time progression for 24h Idempotency-Key TTL expiration
 AdvanceTime ==
     /\ now < TtlHours
     /\ now' = now + TtlHours
-    /\ lastResult' = [operation |-> "advanceTime", httpStatus |-> 0, code |-> "TICK"]
+    /\ lastResult' = Outcome("advanceTime", NO_USER, NO_USER, NO_INT, NO_INT, NO_USER, NO_USER, NO_USER, FALSE, 0, NO_INT, 0, "TICK")
     /\ UNCHANGED <<nextProjectId, nextTodoId, maxActiveTodos, projects, projectMembers, todos, idempotencyRecords>>
 
 \* ---------------------------------------------------------------------------
@@ -278,17 +297,22 @@ Spec == Init /\ [][Next]_vars
 \* ---------------------------------------------------------------------------
 \* System-Wide Invariants (Exhaustively Checked by TLC)
 \* ---------------------------------------------------------------------------
+
+\* Every existing project must always have at least one OWNER.
 InvProjectHasOwner ==
     \A pid \in projects : OwnerCount(pid) >= 1
 
+\* Personal todos (projectId == 0) must never have an assignee.
 InvPersonalTodoNoAssignee ==
     \A tid \in DOMAIN todos :
         todos[tid].projectId = NO_INT => todos[tid].assigneeId = NO_USER
 
+\* Every project todo must reference an existing project (cascade delete holds).
 InvProjectTodoExists ==
     \A tid \in DOMAIN todos :
         todos[tid].projectId /= NO_INT => todos[tid].projectId \in projects
 
+\* Every assigned user on a project todo must currently be a member of that project.
 InvAssigneeIsProjectMember ==
     \A tid \in DOMAIN todos :
         todos[tid].assigneeId /= NO_USER =>
