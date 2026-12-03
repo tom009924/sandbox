@@ -103,8 +103,10 @@ sequenceDiagram
     Client->>API: listProjectMembers: List members of the shared project
     API-->>Client: 200
     Client->>API: createProjectTodo: Create a Todo scoped to the shared project
-    API-->>Client: 201
+    API-->>Client: 201 (outputs: projectTodoId)
     Client->>API: listProjectTodos: List Todos filtered by projectId and assigneeId
+    API-->>Client: 200
+    Client->>API: unassignProjectTodo: Unassign the collaborator from the project Todo before removing membership
     API-->>Client: 200
     Client->>API: removeProjectMember: Remove collaborator from the shared project
     API-->>Client: 204
