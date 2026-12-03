@@ -36,8 +36,6 @@ OpenAPI (`docs/openapi.yaml`) に現れない状態遷移・業務ルール・�
 sequenceDiagram
   actor alice
   participant API as Todo API
-  alice->>API: updateUserSettings()
-  API-->>alice: 200 OK
   alice->>API: createProject(project=#1)
   API-->>alice: 201 CREATED
   alice->>API: removeProjectMember(project=#1, target=alice)
@@ -50,8 +48,6 @@ sequenceDiagram
 sequenceDiagram
   actor alice
   participant API as Todo API
-  alice->>API: updateUserSettings()
-  API-->>alice: 200 OK
   alice->>API: createProject(project=#1)
   API-->>alice: 201 CREATED
   alice->>API: addProjectMember(project=#1, target=bob, role=OWNER)
@@ -67,14 +63,11 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
   actor alice
-  actor bob
   participant API as Todo API
-  alice->>API: updateUserSettings()
-  API-->>alice: 200 OK
-  bob->>API: createTodo(todo=#1, key=k1)
-  API-->>bob: 201 CREATED
-  bob->>API: createTodo(todo=#1, key=k1)
-  API-->>bob: 201 IDEMPOTENCY_REPLAY
+  alice->>API: createTodo(todo=#1, key=k1)
+  API-->>alice: 201 CREATED
+  alice->>API: createTodo(todo=#1, key=k1)
+  API-->>alice: 201 IDEMPOTENCY_REPLAY
 ```
 
 ### Rule: `IDEMPOTENCY_CONFLICT`
@@ -110,8 +103,6 @@ sequenceDiagram
 sequenceDiagram
   actor alice
   participant API as Todo API
-  alice->>API: updateUserSettings()
-  API-->>alice: 200 OK
   alice->>API: createTodo(key=k1, assignee=alice)
   API--xalice: 400 INVALID_ASSIGNEE
 ```
