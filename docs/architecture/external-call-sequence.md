@@ -30,7 +30,7 @@
 | `PUT /api/projects/{projectId}` | readWrite | Spanner.ProjectMemberRepository.findByProjectIdAndUserId → Spanner.ProjectRepository.findById → Spanner.ProjectRepository.save |
 | `POST /api/projects/{projectId}/members` | readWrite | Spanner.ProjectMemberRepository.findByProjectIdAndUserId → Spanner.UserRepository.findByUsername → Spanner.ProjectMemberRepository.findByProjectIdAndUserId → Spanner.ProjectMemberRepository.save |
 | `GET /api/projects/{projectId}/members` | readOnly | Spanner.ProjectMemberRepository.findByProjectIdAndUserId → Spanner.ProjectMemberRepository.findAllByProjectId → Spanner.UserRepository.findAllByIdIn |
-| `DELETE /api/projects/{projectId}/members/{userId}` | readWrite | Spanner.ProjectMemberRepository.findByProjectIdAndUserId → Spanner.ProjectMemberRepository.findByProjectIdAndUserId → Spanner.ProjectMemberRepository.deleteByProjectIdAndUserId |
+| `DELETE /api/projects/{projectId}/members/{userId}` | readWrite | Spanner.ProjectMemberRepository.findByProjectIdAndUserId → Spanner.ProjectMemberRepository.findByProjectIdAndUserId → Spanner.TodoRepository.findAllByProjectId → Spanner.ProjectMemberRepository.deleteByProjectIdAndUserId |
 | `DELETE /api/projects/{projectId}` | readWrite | Spanner.ProjectMemberRepository.findByProjectIdAndUserId → Spanner.ProjectRepository.findById → Spanner.TodoRepository.deleteAllByProjectId → Spanner.ProjectMemberRepository.deleteAllByProjectId → Spanner.ProjectRepository.deleteById |
 
 ## POST /api/auth/register
@@ -455,6 +455,7 @@ sequenceDiagram
     Client->>App: DELETE /api/projects/{projectId}/members/{userId}
     App->>Spanner: ProjectMemberRepository.findByProjectIdAndUserId
     App->>Spanner: ProjectMemberRepository.findByProjectIdAndUserId
+    App->>Spanner: TodoRepository.findAllByProjectId
     App->>Spanner: ProjectMemberRepository.deleteByProjectIdAndUserId
     App->>Spanner: Commit (@Transactional)
     App-->>Client: Response
