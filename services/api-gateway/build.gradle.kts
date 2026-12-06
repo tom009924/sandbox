@@ -33,6 +33,7 @@ dependencies {
     testImplementation(libs.grpc.inprocess)
     testImplementation(libs.archunit.junit5)
     testImplementation(libs.opentelemetry.api)
+    testImplementation(libs.jazzer.junit)
     detektPlugins(libs.detekt.formatting)
 }
 
@@ -78,8 +79,37 @@ tasks.matching { it.name == "explodeCodeSourceMain" }.configureEach {
     dependsOn(tasks.openApiGenerate)
 }
 
+tasks.test {
+    useJUnitPlatform {
+        excludeTags("fuzz")
+    }
+}
+
+val fuzzTest = tasks.register<Test>("fuzzTest") {
+    description = "Runs Jazzer coverage-guided fuzz tests for api-gateway (pass -Pfuzz=true to enable fuzzing mode)."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    maxHeapSize = "384m"
+    jvmArgs("-XX:+EnableDynamicAgentLoading")
+    systemProperty("jazzer.instrumentation_includes", "com.example.**")
+    useJUnitPlatform {
+        includeTags("fuzz")
+    }
+    extensions.configure<JacocoTaskExtension> {
+        isEnabled = false
+    }
+    val fuzzEnabled = findProperty("fuzz")?.toString()?.toBooleanStrictOrNull() == true ||
+        System.getenv("JAZZER_FUZZ") == "1"
+    if (fuzzEnabled) {
+        environment("JAZZER_FUZZ", "1")
+        outputs.upToDateWhen { false }
+    }
+}
+
 val jacocoTestReport = tasks.named<JacocoReport>("jacocoTestReport") {
     dependsOn(tasks.test)
+    mustRunAfter(fuzzTest)
     classDirectories.setFrom(
         files(
             classDirectories.files.map {
@@ -121,6 +151,7 @@ val jacocoTestCoverageVerification = tasks.named<JacocoCoverageVerification>("ja
 }
 
 tasks.check {
+    dependsOn(fuzzTest)
     dependsOn(jacocoTestReport)
     dependsOn(jacocoTestCoverageVerification)
 }
