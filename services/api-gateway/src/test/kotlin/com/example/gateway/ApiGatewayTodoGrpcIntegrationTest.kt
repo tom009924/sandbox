@@ -357,6 +357,14 @@ class ApiGatewayTodoGrpcIntegrationTest(
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""{"name":"Core","description":"bad\u0007control"}"""),
         ).andExpect(status().isBadRequest)
+
+        mockMvc.perform(
+            post("/api/todos")
+                .header("Authorization", "Bearer $jwt")
+                .header("Idempotency-Key", "bad\nkey")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"title":"Valid title"}"""),
+        ).andExpect(status().isBadRequest)
     }
 
     private fun createJwt(userId: UUID, username: String): String {

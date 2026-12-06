@@ -428,6 +428,12 @@ tasks.register("propertyTest") {
     dependsOn(":integration-tests:propertyTest")
 }
 
+tasks.register("fuzzTest") {
+    description = "Runs in-process Jazzer fuzz tests (pass -Pfuzz=true to run in fuzzing mode)."
+    group = "verification"
+    dependsOn(":services:api-gateway:fuzzTest")
+}
+
 tasks.register("persistenceIntegrationTest") {
     description = "Runs Spanner persistence slice and dynamic smoke tests across services."
     group = "verification"
