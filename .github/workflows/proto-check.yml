@@ -1,0 +1,44 @@
+name: Protobuf Lint & Breaking Change Check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "libs/*-proto/**/*.proto"
+      - "buf.yaml"
+      - ".github/workflows/proto-check.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "libs/*-proto/**/*.proto"
+      - "buf.yaml"
+      - ".github/workflows/proto-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proto-check-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  buf-check:
+    name: Buf Lint & Breaking Change Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Buf
+        uses: bufbuild/buf-setup-action@v1
+
+      - name: Run buf lint
+        run: buf lint
+
+      - name: Run buf breaking change check
+        if: github.event_name == 'pull_request'
+        run: buf breaking --against ".git#branch=origin/${{ github.base_ref }}" --against-config buf.yaml
