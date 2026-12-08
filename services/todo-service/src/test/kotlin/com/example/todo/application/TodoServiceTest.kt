@@ -14,8 +14,8 @@ import com.example.todo.domain.model.Todo
 import com.example.todo.domain.model.TodoPriority
 import com.example.todo.domain.model.UserSettings
 import com.example.todo.domain.repository.IdempotencyRecordRepository
+import com.example.todo.domain.repository.InMemoryTodoRepository
 import com.example.todo.domain.repository.ProjectMemberRepository
-import com.example.todo.domain.repository.TodoRepository
 import com.example.todo.domain.repository.UserSettingsRepository
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -379,65 +379,6 @@ class TodoServiceTest {
         service.createIdempotent(userId, "request-1", command)
 
         assertEquals(0, eventPublisher.publishedEvents.size)
-    }
-
-    private class InMemoryTodoRepository : TodoRepository {
-        private val todos = mutableMapOf<UUID, Todo>()
-
-        override fun findAll(): List<Todo> = todos.values.toList()
-
-        override fun findAllByUserId(
-            userId: UUID,
-            completed: Boolean?,
-            priority: TodoPriority?,
-            tag: String?,
-        ): List<Todo> =
-            todos.values.filter {
-                it.userId == userId &&
-                    (completed == null || it.completed == completed) &&
-                    (priority == null || it.priority == priority) &&
-                    (tag == null || it.tags.contains(tag))
-            }
-
-        override fun findAllByProjectId(
-            projectId: UUID,
-            completed: Boolean?,
-            priority: TodoPriority?,
-            tag: String?,
-        ): List<Todo> =
-            todos.values.filter {
-                it.projectId == projectId &&
-                    (completed == null || it.completed == completed) &&
-                    (priority == null || it.priority == priority) &&
-                    (tag == null || it.tags.contains(tag))
-            }
-
-        override fun findById(id: UUID): Todo? = todos[id]
-
-        override fun findByIdAndUserId(id: UUID, userId: UUID): Todo? =
-            todos[id]?.takeIf { it.userId == userId }
-
-        override fun countByUserIdAndCompletedFalse(userId: UUID): Long =
-            todos.values.count { it.userId == userId && !it.completed }.toLong()
-
-        override fun count(): Long = todos.size.toLong()
-
-        override fun countByCompleted(completed: Boolean): Long =
-            todos.values.count { it.completed == completed }.toLong()
-
-        override fun save(todo: Todo): Todo {
-            val saved = todo.copy(id = todo.id ?: UUID.randomUUID())
-            todos[requireNotNull(saved.id)] = saved
-            return saved
-        }
-
-        override fun delete(todo: Todo) {
-            todos.remove(requireNotNull(todo.id))
-        }
-
-        override fun deleteAllByProjectId(projectId: UUID) {
-            todos.entries.removeIf { it.value.projectId == projectId }
-        }
     }
 
     private class InMemoryIdempotencyRecordRepository : IdempotencyRecordRepository {

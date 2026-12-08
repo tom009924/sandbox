@@ -5,10 +5,9 @@ import com.example.todo.domain.exception.TodoSubtaskNotFoundException
 import com.example.todo.domain.model.ProjectMember
 import com.example.todo.domain.model.ProjectRole
 import com.example.todo.domain.model.Todo
-import com.example.todo.domain.model.TodoPriority
 import com.example.todo.domain.model.TodoSubtask
+import com.example.todo.domain.repository.InMemoryTodoRepository
 import com.example.todo.domain.repository.ProjectMemberRepository
-import com.example.todo.domain.repository.TodoRepository
 import com.example.todo.domain.repository.TodoSubtaskRepository
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -87,33 +86,6 @@ class TodoSubtaskServiceTest {
 
         override fun deleteAllByTodoId(todoId: UUID) {
             storage.entries.removeIf { it.value.todoId == todoId }
-        }
-    }
-
-    private class InMemoryTodoRepository : TodoRepository {
-        private val storage = linkedMapOf<UUID, Todo>()
-
-        override fun findAll(): List<Todo> = storage.values.toList()
-        override fun findAllByUserId(userId: UUID, completed: Boolean?, priority: TodoPriority?, tag: String?) =
-            emptyList<Todo>()
-        override fun findAllByProjectId(projectId: UUID, completed: Boolean?, priority: TodoPriority?, tag: String?) =
-            emptyList<Todo>()
-        override fun findById(id: UUID): Todo? = storage[id]
-        override fun findByIdAndUserId(id: UUID, userId: UUID): Todo? = null
-        override fun countByUserIdAndCompletedFalse(userId: UUID): Long = 0
-        override fun count(): Long = storage.size.toLong()
-        override fun countByCompleted(completed: Boolean): Long = 0
-        override fun save(todo: Todo): Todo {
-            val id = todo.id ?: UUID.randomUUID()
-            val saved = todo.copy(id = id)
-            storage[id] = saved
-            return saved
-        }
-        override fun delete(todo: Todo) {
-            storage.remove(todo.id)
-        }
-        override fun deleteAllByProjectId(projectId: UUID) {
-            storage.entries.removeIf { it.value.projectId == projectId }
         }
     }
 
