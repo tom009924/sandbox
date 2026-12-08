@@ -1,0 +1,14 @@
+version: v2
+modules:
+  - path: libs/identity-proto/src/main/proto
+  - path: libs/todo-proto/src/main/proto
+lint:
+  use:
+    - STANDARD
+  except:
+    - ENUM_VALUE_PREFIX
+    - RPC_RESPONSE_STANDARD_NAME
+    - RPC_REQUEST_RESPONSE_UNIQUE
+breaking:
+  use:
+    - FILE

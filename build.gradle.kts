@@ -152,6 +152,20 @@ allprojects {
         }
     }
 
+    tasks.withType<Test>().configureEach {
+        systemProperty(
+            "junit.jupiter.testmethod.order.default",
+            "org.junit.jupiter.api.MethodOrderer\$Random",
+        )
+        systemProperty(
+            "junit.jupiter.testclass.order.default",
+            "org.junit.jupiter.api.ClassOrderer\$Random",
+        )
+        findProperty("testOrderSeed")?.toString()?.takeIf { it.isNotBlank() }?.let { seed ->
+            systemProperty("junit.jupiter.execution.order.random.seed", seed)
+        }
+    }
+
     plugins.withId("jacoco") {
         extensions.configure<JacocoPluginExtension> {
             toolVersion = rootProject.libs.versions.jacoco.get()
