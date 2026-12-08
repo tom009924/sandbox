@@ -367,6 +367,111 @@ val lintAsyncApi = tasks.register<Exec>("lintAsyncApi") {
     inputs.file("package-lock.json")
 }
 
+val tla2ToolsVersion = "1.7.4"
+val tla2ToolsJar = layout.buildDirectory.file("tools/tla2tools-$tla2ToolsVersion.jar")
+
+val downloadTla2Tools = tasks.register("downloadTla2Tools") {
+    description = "Downloads TLA+ tla2tools.jar for JVM-only TLC model checking."
+    group = "verification"
+    outputs.file(tla2ToolsJar)
+    onlyIf { !tla2ToolsJar.get().asFile.exists() }
+    doLast {
+        val target = tla2ToolsJar.get().asFile
+        target.parentFile.mkdirs()
+        val url = java.net.URI(
+            "https://github.com/tlaplus/tlaplus/releases/download/v$tla2ToolsVersion/tla2tools.jar",
+        ).toURL()
+        url.openStream().use { input ->
+            target.outputStream().use { output -> input.copyTo(output) }
+        }
+    }
+}
+
+val tlcCheck = tasks.register<JavaExec>("tlcCheck") {
+    description = "Exhaustively model-checks docs/models/TodoSpec.tla using TLC (100% JVM/Gradle)."
+    group = "verification"
+    dependsOn(downloadTla2Tools)
+    classpath = files(tla2ToolsJar)
+    mainClass.set("tlc2.TLC")
+    jvmArgs("-Xmx256m", "-XX:+UseParallelGC")
+    val metaDir = layout.buildDirectory.dir("tmp/tlc-states")
+    val marker = layout.buildDirectory.file("reports/tlc/check.ok")
+    args(
+        "-deadlock",
+        "-nowarning",
+        "-workers",
+        "auto",
+        "-cleanup",
+        "-metadir",
+        metaDir.get().asFile.absolutePath,
+        "-config",
+        file("docs/models/TodoSpec.cfg").absolutePath,
+        file("docs/models/TodoSpec.tla").absolutePath,
+    )
+    inputs.file("docs/models/TodoSpec.tla")
+    inputs.file("docs/models/TodoSpec.cfg")
+    outputs.file(marker)
+    doLast {
+        val file = marker.get().asFile
+        file.parentFile.mkdirs()
+        file.writeText("ok\n")
+    }
+}
+
+val tlaTracesDir = layout.projectDirectory.dir("services/todo-service/build/generated/tla-traces")
+val javaExecutable = File(System.getProperty("java.home"), "bin/java").absolutePath
+
+val generateTlaTraces = tasks.register<Exec>("generateTlaTraces") {
+    description = "Generates shortest-path TLC witness trace JSON files for Kotlin MBT and diagram export (100% JVM)."
+    group = "verification"
+    dependsOn(downloadTla2Tools)
+    commandLine(
+        javaExecutable,
+        file("tools/tla/TlaTool.java").absolutePath,
+        "traces",
+        rootProject.projectDir.absolutePath,
+        tla2ToolsJar.get().asFile.absolutePath,
+    )
+    inputs.file("docs/models/TodoSpec.tla")
+    inputs.file("docs/models/TodoSpec.cfg")
+    inputs.file("tools/tla/TlaTool.java")
+    outputs.dir(tlaTracesDir)
+}
+
+val generateTlaDocs = tasks.register<Exec>("generateTlaDocs") {
+    description = "Generates non-engineer agreement spec docs/models/TLA_SPEC.md from TodoSpec.tla and TLC traces."
+    group = "documentation"
+    dependsOn(generateTlaTraces)
+    commandLine(
+        javaExecutable,
+        file("tools/tla/TlaTool.java").absolutePath,
+        "docs",
+        rootProject.projectDir.absolutePath,
+        tla2ToolsJar.get().asFile.absolutePath,
+    )
+    inputs.file("docs/models/TodoSpec.tla")
+    inputs.file("tools/tla/TlaTool.java")
+    inputs.dir(tlaTracesDir)
+    outputs.file("docs/models/TLA_SPEC.md")
+}
+
+val checkTlaDocs = tasks.register<Exec>("checkTlaDocs") {
+    description = "Verifies that docs/models/TLA_SPEC.md is up to date with TodoSpec.tla and TLC traces."
+    group = "verification"
+    dependsOn(generateTlaTraces)
+    commandLine(
+        javaExecutable,
+        file("tools/tla/TlaTool.java").absolutePath,
+        "check-docs",
+        rootProject.projectDir.absolutePath,
+        tla2ToolsJar.get().asFile.absolutePath,
+    )
+    inputs.file("docs/models/TodoSpec.tla")
+    inputs.file("docs/models/TLA_SPEC.md")
+    inputs.file("tools/tla/TlaTool.java")
+    inputs.dir(tlaTracesDir)
+}
+
 // Root convenience aggregate tasks
 tasks.register("detekt") {
     description = "Runs Detekt across all Kotlin modules."
