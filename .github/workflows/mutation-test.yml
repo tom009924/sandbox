@@ -1,0 +1,102 @@
+name: Mutation Test (PIT)
+
+on:
+  pull_request:
+    paths:
+      - "build.gradle.kts"
+      - "gradle/libs.versions.toml"
+      - "docs/models/todo-decisions.dmn"
+      - "docs/models/todo-spec.qnt"
+      - "services/todo-service/build.gradle.kts"
+      - "services/todo-service/src/main/kotlin/com/example/todo/domain/**"
+      - "services/todo-service/src/main/kotlin/com/example/todo/application/**"
+      - "services/todo-service/src/test/kotlin/com/example/todo/domain/**"
+      - "services/todo-service/src/test/kotlin/com/example/todo/application/**"
+      - "services/identity-service/build.gradle.kts"
+      - "services/identity-service/src/main/kotlin/com/example/identity/domain/**"
+      - "services/identity-service/src/main/kotlin/com/example/identity/application/**"
+      - "services/identity-service/src/test/kotlin/com/example/identity/domain/**"
+      - "services/identity-service/src/test/kotlin/com/example/identity/application/**"
+      - ".github/workflows/mutation-test.yml"
+  schedule:
+    - cron: "0 19 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GRADLE_OPTS: "-Dorg.gradle.parallel=false -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs=-Xmx2g"
+
+jobs:
+  pitest:
+    name: PIT Mutation Testing
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Run PIT mutation tests
+        run: ./gradlew :pitest -PpitestThreads=2 --no-daemon
+
+      - name: Publish mutation test summary
+        if: always()
+        run: |
+          node -e '
+            const fs = require("fs");
+            const services = ["todo-service", "identity-service"];
+            const lines = [
+              "## PIT Mutation Testing Summary",
+              "",
+              "| Service | Total | Killed | Survived | No Coverage | Mutation Score | Test Strength |",
+              "| :--- | ---: | ---: | ---: | ---: | ---: | ---: |",
+            ];
+            for (const svc of services) {
+              const path = `services/${svc}/build/reports/pitest/mutations.xml`;
+              if (!fs.existsSync(path)) continue;
+              const xml = fs.readFileSync(path, "utf8");
+              const statuses = [...xml.matchAll(/<mutation[^>]*status=[\x27"]([^\x27"]+)[\x27"]/g)].map(m => m[1]);
+              const total = statuses.length;
+              const killed = statuses.filter(s => s === "KILLED" || s === "TIMED_OUT").length;
+              const survived = statuses.filter(s => s === "SURVIVED").length;
+              const noCov = statuses.filter(s => s === "NO_COVERAGE").length;
+              const score = total ? ((killed / total) * 100).toFixed(1) : "0.0";
+              const covered = total - noCov;
+              const strength = covered ? ((killed / covered) * 100).toFixed(1) : "0.0";
+              lines.push(`| ${svc} | ${total} | ${killed} | ${survived} | ${noCov} | ${score}% | ${strength}% |`);
+            }
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+          '
+
+      - name: Upload PIT reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pitest-reports
+          path: |
+            services/todo-service/build/reports/pitest
+            services/identity-service/build/reports/pitest
+          retention-days: 7

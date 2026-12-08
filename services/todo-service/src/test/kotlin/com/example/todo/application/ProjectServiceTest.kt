@@ -17,6 +17,7 @@ import com.example.todo.domain.repository.ProjectRepository
 import com.example.todo.domain.repository.TodoRepository
 import com.example.todo.domain.repository.UserRepository
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -108,6 +109,8 @@ class ProjectServiceTest {
 
         service.delete(projectId, ownerId)
         assertTrue(todoRepository.findAllByProjectId(projectId).isEmpty())
+        assertTrue(projectMemberRepository.findAllByProjectId(projectId).isEmpty())
+        assertNull(projectRepository.findById(projectId))
         assertThrows<ProjectNotFoundException> {
             service.getForUser(projectId, ownerId)
         }

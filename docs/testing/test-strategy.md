@@ -48,6 +48,7 @@ flowchart TD
 | テスト階層 | 配置場所 | 実行環境 / ツール | 実行時間目安 | 主な責務 |
 | :--- | :--- | :--- | :--- | :--- |
 | **単体・規約テスト (Unit / ArchUnit)** | 各モジュール `src/test/` | CI / ローカル (JUnit 5 / ArchUnit) | 数秒 | ドメイン・アプリケーションロジック、gRPC サービス、セキュリティ、レイヤー・スライス規約（エミュレータ不要） |
+| **ミューテーションテスト (PIT)** | `todo-service` / `identity-service` (`domain`, `application`) | PR CI（対象パス変更時）・週次・手動 / ローカル (`./gradlew :pitest`) | 約1分 | JaCoCo カバレッジでは検出しきれないアサーション不足・境界条件抜けの検出（Mutation Score 80% 以上を強制） |
 | **Spanner 永続化スライステスト** | 各サービス `src/test/` (`@Tag("persistence")`) | CI / ローカル (`./gradlew persistenceIntegrationTest`) | 数十秒 | Spanner Emulator に対する全 `*RepositoryAdapterTest` および `AllRepositoriesDynamicSmokeTest` のクエリ実行保証 |
 | **コンテナ統合テスト (Integration / 契約 / 副作用)** | `integration-tests/` (`docker-compose.test.yml`) | CI / ローカル (`bash scripts/run-container-integration-tests.sh`) | 2〜3分 | 全マイクロサービス実コンテナ起動による OpenAPI 100% カバレッジ適合性、実 gRPC 通信、`spanner-proxy` / WireMock / Pub/Sub 副作用検証、Apigee プロキシ検証 |
 | **プロパティ・モデルベーステスト (PBT / MBT)** | `integration-tests/` (`@Tag("property")`) | CI / ローカル (`./gradlew propertyTest`) | 1〜2分 | 実コンテナ環境に対する OpenAPI スキーマ駆動のランダム入力検証 (Kotest Property) および OMG DMN 1.3 決定モデルの全ルール検証 |
@@ -134,6 +135,8 @@ flowchart LR
     Gate2 -->|合格| Gate3
     Gate3 -->|承認| Production["本番環境リリース"]
 ```
+
+> **補足（PIT ミューテーションテスト）**: [`.github/workflows/mutation-test.yml`](../../.github/workflows/mutation-test.yml) は `:services:todo-service`・`:services:identity-service` の `domain` / `application` 層（および DMN / Quint / Gradle 設定）を変更する PR に対して自動実行され、`mutationThreshold = 80%` を下回る劣化を PR 時点で検知します（週次スケジュールおよび手動実行にも対応）。
 
 ---
 

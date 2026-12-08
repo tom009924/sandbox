@@ -7,6 +7,9 @@ dependencyAnalysis = "3.19.2"
 openapiGenerator = "7.10.0"
 jacoco = "0.8.12"
 cyclonedx = "3.6.1"
+pitestPlugin = "1.19.0"
+pitest = "1.30.2"
+pitestJunit5 = "1.2.3"
 
 spannerJdbc = "2.29.1"
 springCloudGcp = "8.2.2"
@@ -82,5 +85,6 @@ detekt = { id = "io.gitlab.arturbosch.detekt", version.ref = "detekt" }
 dependency-analysis = { id = "com.autonomousapps.dependency-analysis", version.ref = "dependencyAnalysis" }
 openapi-generator = { id = "org.openapi.generator", version.ref = "openapiGenerator" }
 cyclonedx = { id = "org.cyclonedx.bom", version.ref = "cyclonedx" }
+pitest = { id = "info.solidsoft.pitest", version.ref = "pitestPlugin" }
 protobuf = { id = "com.google.protobuf", version.ref = "protobufPlugin" }
 
