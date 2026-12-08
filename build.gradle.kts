@@ -194,6 +194,7 @@ allprojects {
                 ),
             )
             threads.set(findProperty("pitestThreads")?.toString()?.toIntOrNull() ?: 1)
+            mutationThreshold.set(80)
             outputFormats.set(setOf("HTML", "XML"))
             timestampedReports.set(false)
             jvmArgs.set(listOf("-Xms64m", "-Xmx256m"))
