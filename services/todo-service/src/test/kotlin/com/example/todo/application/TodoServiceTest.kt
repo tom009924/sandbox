@@ -6,6 +6,7 @@ import com.example.todo.domain.event.TodoEventType
 import com.example.todo.domain.exception.ActiveTodosLimitExceededException
 import com.example.todo.domain.exception.IdempotencyConflictException
 import com.example.todo.domain.exception.InvalidTodoAssigneeException
+import com.example.todo.domain.exception.ProjectNotFoundException
 import com.example.todo.domain.exception.TodoNotFoundException
 import com.example.todo.domain.model.IdempotencyRecord
 import com.example.todo.domain.model.ProjectMember
@@ -215,6 +216,9 @@ class TodoServiceTest {
         val keywordResults = service.list(userId, TodoListQuery(keyword = "  BUY "))
         assertEquals(listOf("Buy milk", "Buy bread"), keywordResults.map { it.title })
 
+        val blankKeywordResults = service.list(userId, TodoListQuery(keyword = "   "))
+        assertEquals(3, blankKeywordResults.size)
+
         val dueRangeResults = service.list(
             userId,
             TodoListQuery(
@@ -304,6 +308,37 @@ class TodoServiceTest {
     }
 
     @Test
+    fun `idempotency fingerprint distinguishes null vs non-null fields and field boundaries`() {
+        service.createIdempotent(
+            userId,
+            "boundary-key",
+            TodoCommand(title = "ab", description = "c", tags = listOf("work")),
+        )
+
+        assertThrows(IdempotencyConflictException::class.java) {
+            service.createIdempotent(
+                userId,
+                "boundary-key",
+                TodoCommand(title = "a", description = "bc", tags = listOf("work")),
+            )
+        }
+        assertThrows(IdempotencyConflictException::class.java) {
+            service.createIdempotent(
+                userId,
+                "boundary-key",
+                TodoCommand(title = "ab", description = null, tags = listOf("work")),
+            )
+        }
+        assertThrows(IdempotencyConflictException::class.java) {
+            service.createIdempotent(
+                userId,
+                "boundary-key",
+                TodoCommand(title = "ab", description = "c", tags = emptyList()),
+            )
+        }
+    }
+
+    @Test
     fun `expired idempotency key can create a new todo`() {
         val firstService = TodoService(
             repository,
@@ -356,16 +391,21 @@ class TodoServiceTest {
     }
 
     @Test
-    fun `delete publishes DELETED event with null payload`() {
+    fun `delete removes todo and publishes DELETED event with null payload`() {
         val created = service.create(userId, TodoCommand(title = "Buy milk"))
+        val todoId = requireNotNull(created.id)
         eventPublisher.clear()
 
-        service.delete(requireNotNull(created.id), userId)
+        service.delete(todoId, userId)
 
+        assertTrue(repository.findAll().isEmpty())
+        assertThrows(TodoNotFoundException::class.java) {
+            service.get(todoId, userId)
+        }
         assertEquals(1, eventPublisher.publishedEvents.size)
         val event = eventPublisher.publishedEvents.first()
         assertEquals(TodoEventType.DELETED, event.eventType)
-        assertEquals(created.id, event.todoId)
+        assertEquals(todoId, event.todoId)
         assertEquals(null, event.todo)
     }
 
@@ -667,6 +707,31 @@ class TodoServiceTest {
                 userId,
                 TodoCommand(title = "Project", projectId = projectId, assigneeId = nonMemberId),
             )
+        }
+
+        val personalTodo = projectTodoService.create(userId, TodoCommand(title = "Personal"))
+        assertThrows(InvalidTodoAssigneeException::class.java) {
+            projectTodoService.update(
+                requireNotNull(personalTodo.id),
+                userId,
+                TodoCommand(title = "Personal", assigneeId = userId),
+            )
+        }
+
+        val projectTodo = projectTodoService.create(
+            userId,
+            TodoCommand(title = "Project", projectId = projectId),
+        )
+        assertThrows(InvalidTodoAssigneeException::class.java) {
+            projectTodoService.update(
+                requireNotNull(projectTodo.id),
+                userId,
+                TodoCommand(title = "Project", projectId = projectId, assigneeId = nonMemberId),
+            )
+        }
+
+        assertThrows(ProjectNotFoundException::class.java) {
+            projectTodoService.list(nonMemberId, TodoListQuery(projectId = projectId))
         }
     }
 

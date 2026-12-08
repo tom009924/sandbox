@@ -6,6 +6,7 @@ plugins {
     alias(libs.plugins.detekt)
     alias(libs.plugins.openapi.generator)
     alias(libs.plugins.cyclonedx)
+    alias(libs.plugins.pitest)
     jacoco
 }
 
@@ -208,6 +209,32 @@ tasks.named<Test>("test") {
         "quint.traces.dir",
         layout.buildDirectory.dir("generated/quint-traces").get().asFile.absolutePath,
     )
+}
+
+pitest {
+    targetClasses.set(
+        setOf(
+            "com.example.todo.domain.*",
+            "com.example.todo.application.*",
+        ),
+    )
+    targetTests.set(
+        setOf(
+            "com.example.todo.domain.*",
+            "com.example.todo.application.*",
+        ),
+    )
+    jvmArgs.set(
+        listOf(
+            "-Xms64m",
+            "-Xmx256m",
+            "-Dquint.traces.dir=${layout.buildDirectory.dir("generated/quint-traces").get().asFile.absolutePath}",
+        ),
+    )
+}
+
+tasks.named("pitest") {
+    dependsOn(rootProject.tasks.named("generateQuintTraces"))
 }
 
 tasks.check {

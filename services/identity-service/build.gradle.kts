@@ -5,6 +5,7 @@ plugins {
     alias(libs.plugins.spring.dependency.management)
     alias(libs.plugins.detekt)
     alias(libs.plugins.cyclonedx)
+    alias(libs.plugins.pitest)
     jacoco
 }
 
@@ -100,6 +101,21 @@ val jacocoTestCoverageVerification = tasks.named<JacocoCoverageVerification>("ja
             }
         }
     }
+}
+
+pitest {
+    targetClasses.set(
+        setOf(
+            "com.example.identity.domain.*",
+            "com.example.identity.application.*",
+        ),
+    )
+    targetTests.set(
+        setOf(
+            "com.example.identity.domain.*",
+            "com.example.identity.application.*",
+        ),
+    )
 }
 
 tasks.check {

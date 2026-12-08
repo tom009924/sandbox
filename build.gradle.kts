@@ -6,9 +6,11 @@ plugins {
     alias(libs.plugins.detekt) apply false
     alias(libs.plugins.openapi.generator) apply false
     alias(libs.plugins.cyclonedx) apply false
+    alias(libs.plugins.pitest) apply false
     alias(libs.plugins.dependency.analysis)
 }
 
+import info.solidsoft.gradle.pitest.PitestPluginExtension
 import io.gitlab.arturbosch.detekt.extensions.DetektExtension
 import org.cyclonedx.gradle.CyclonedxAggregateTask
 import org.cyclonedx.gradle.CyclonedxDirectTask
@@ -169,6 +171,32 @@ allprojects {
     plugins.withId("jacoco") {
         extensions.configure<JacocoPluginExtension> {
             toolVersion = rootProject.libs.versions.jacoco.get()
+        }
+    }
+
+    plugins.withId("info.solidsoft.pitest") {
+        configurations.matching { it.name.contains("test") || it.name.contains("Test") }.configureEach {
+            resolutionStrategy.eachDependency {
+                if (requested.group == "org.junit.platform" && requested.name == "junit-platform-launcher") {
+                    useVersion(rootProject.libs.versions.junit.get())
+                }
+            }
+        }
+
+        extensions.configure<PitestPluginExtension> {
+            pitestVersion.set(rootProject.libs.versions.pitest.get())
+            junit5PluginVersion.set(rootProject.libs.versions.pitestJunit5.get())
+            excludedGroups.set(setOf("persistence"))
+            avoidCallsTo.set(
+                setOf(
+                    "kotlin.jvm.internal",
+                    "org.slf4j",
+                ),
+            )
+            threads.set(findProperty("pitestThreads")?.toString()?.toIntOrNull() ?: 1)
+            outputFormats.set(setOf("HTML", "XML"))
+            timestampedReports.set(false)
+            jvmArgs.set(listOf("-Xms64m", "-Xmx256m"))
         }
     }
 
@@ -392,6 +420,15 @@ tasks.register("test") {
         ":services:project-service:test",
         ":services:spanner-proxy:test",
         ":services:todo-service:test",
+    )
+}
+
+tasks.register("pitest") {
+    description = "Runs PIT mutation tests across domain and application layers."
+    group = "verification"
+    dependsOn(
+        ":services:identity-service:pitest",
+        ":services:todo-service:pitest",
     )
 }
 
