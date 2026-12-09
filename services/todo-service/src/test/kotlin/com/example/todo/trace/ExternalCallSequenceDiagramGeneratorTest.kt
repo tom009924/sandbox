@@ -15,13 +15,13 @@ import com.example.todo.domain.model.IdempotencyRecord
 import com.example.todo.domain.model.Project
 import com.example.todo.domain.model.ProjectMember
 import com.example.todo.domain.model.ProjectRole
-import com.example.todo.domain.model.Todo
 import com.example.todo.domain.model.TodoComment
 import com.example.todo.domain.model.TodoPriority
 import com.example.todo.domain.model.TodoSubtask
 import com.example.todo.domain.model.User
 import com.example.todo.domain.model.UserSettings
 import com.example.todo.domain.repository.IdempotencyRecordRepository
+import com.example.todo.domain.repository.InMemoryTodoRepository
 import com.example.todo.domain.repository.ProjectMemberRepository
 import com.example.todo.domain.repository.ProjectRepository
 import com.example.todo.domain.repository.TodoCommentRepository
@@ -624,64 +624,6 @@ class ExternalCallSequenceDiagramGeneratorTest {
     private class StubCryptoService : CryptoService {
         override fun encrypt(keyName: String, plaintext: ByteArray): ByteArray = plaintext.reversedArray()
         override fun decrypt(keyName: String, ciphertext: ByteArray): ByteArray = ciphertext.reversedArray()
-    }
-
-    private class InMemoryTodoRepository : TodoRepository {
-        private val store = linkedMapOf<UUID, Todo>()
-
-        override fun findAll(): List<Todo> = store.values.toList()
-
-        override fun findAllByUserId(
-            userId: UUID,
-            completed: Boolean?,
-            priority: TodoPriority?,
-            tag: String?,
-        ): List<Todo> = store.values.filter { todo ->
-            todo.userId == userId &&
-                (completed == null || todo.completed == completed) &&
-                (priority == null || todo.priority == priority) &&
-                (tag == null || tag in todo.tags)
-        }
-
-        override fun findAllByProjectId(
-            projectId: UUID,
-            completed: Boolean?,
-            priority: TodoPriority?,
-            tag: String?,
-        ): List<Todo> = store.values.filter { todo ->
-            todo.projectId == projectId &&
-                (completed == null || todo.completed == completed) &&
-                (priority == null || todo.priority == priority) &&
-                (tag == null || tag in todo.tags)
-        }
-
-        override fun findById(id: UUID): Todo? = store[id]
-
-        override fun findByIdAndUserId(id: UUID, userId: UUID): Todo? =
-            store[id]?.takeIf { it.userId == userId }
-
-        override fun countByUserIdAndCompletedFalse(userId: UUID): Long =
-            store.values.count { it.userId == userId && !it.completed }.toLong()
-
-        override fun count(): Long = store.size.toLong()
-
-        override fun countByCompleted(completed: Boolean): Long =
-            store.values.count { it.completed == completed }.toLong()
-
-        override fun save(todo: Todo): Todo {
-            val assignedId = todo.id ?: UUID.randomUUID()
-            val saved = todo.copy(id = assignedId)
-            store[assignedId] = saved
-            return saved
-        }
-
-        override fun delete(todo: Todo) {
-            todo.id?.let { store.remove(it) }
-        }
-
-        override fun deleteAllByProjectId(projectId: UUID) {
-            store.entries.removeIf { it.value.projectId == projectId }
-        }
     }
 
     private class InMemoryIdempotencyRecordRepository : IdempotencyRecordRepository {
