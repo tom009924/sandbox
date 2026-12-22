@@ -41,6 +41,6 @@
   "remoteEnv": {
     "GIT_TERMINAL_PROMPT": "0"
   },
-  "postCreateCommand": "bash -c 'if [ -f gradlew ]; then ./gradlew detekt buildHealth lintOpenApi --no-daemon; fi'",
+  "postCreateCommand": "bash -c 'if [ -f scripts/setup-dev-env.sh ]; then bash scripts/setup-dev-env.sh; elif [ -f sandbox/scripts/setup-dev-env.sh ]; then bash sandbox/scripts/setup-dev-env.sh; fi'",
   "remoteUser": "vscode"
 }
