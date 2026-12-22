@@ -10,13 +10,45 @@ import java.util.IdentityHashMap
 import java.util.UUID
 
 /**
+ * Matcher for a single Spanner column value: either an exact value (including null) or a [Regex].
+ */
+sealed interface ColumnMatcher {
+    fun matches(actual: String?): Boolean
+    fun describe(): String
+
+    data class Exact(val expected: String?) : ColumnMatcher {
+        override fun matches(actual: String?): Boolean = actual == expected
+        override fun describe(): String = if (expected == null) "null" else "\"$expected\""
+    }
+
+    data class Pattern(val regex: Regex) : ColumnMatcher {
+        override fun matches(actual: String?): Boolean = actual != null && regex.matches(actual)
+        override fun describe(): String = "Regex(/${regex.pattern}/)"
+    }
+
+    companion object {
+        fun from(expected: Any?): ColumnMatcher = when (expected) {
+            is ColumnMatcher -> expected
+            is Regex -> Pattern(expected)
+            null -> Exact(null)
+            else -> Exact(expected.toString())
+        }
+    }
+}
+
+/**
  * Unified side-effect verifier across Spanner (`spanner-proxy`), WireMock, and Pub/Sub Emulator
  * for containerized integration tests.
+ *
+ * Enforces:
+ * 1. Every Spanner write query (Commit mutation or DML) must be explicitly verified via [verifyDatabase].
+ * 2. Every column present in a verified write must be asserted with either an exact value or a [Regex].
  */
 @Suppress("TooManyFunctions")
 class CompositeSideEffectVerifier(
     private val pubSubClient: PubSubEmulatorClient = PubSubEmulatorClient(),
     initialAllowedTables: Set<String> = emptySet(),
+    private val mutationFetcher: () -> List<RecordedDatabaseMutation> = SpannerProxyAdminClient::fetchMutations,
 ) {
     private val allowedTables = initialAllowedTables.map { it.lowercase() }.toMutableSet()
     private val verifiedMutationIndices = Collections.synchronizedSet(mutableSetOf<Int>())
@@ -46,36 +78,90 @@ class CompositeSideEffectVerifier(
     fun verifyDatabase(
         operation: DbOperation,
         table: String,
+        expectedColumns: Map<String, Any?>,
         count: Int = 1,
         maxWait: Duration = Duration.ofSeconds(DEFAULT_DB_WAIT_SECONDS),
     ) {
         val targetTable = table.lowercase()
+        val matchers = expectedColumns.entries.associate { (k, v) -> k.lowercase() to ColumnMatcher.from(v) }
         val deadline = System.nanoTime() + maxWait.toNanos()
         while (true) {
-            val unverified = SpannerProxyAdminClient.fetchMutations()
+            val unverified = mutationFetcher()
                 .withIndex()
                 .filter { (idx, _) -> idx !in verifiedMutationIndices }
-            val matching = unverified.filter { (_, mutation) ->
-                val matchesOp = mutation.operation == operation ||
-                    (
-                        mutation.operation == DbOperation.UPSERT &&
-                            (operation == DbOperation.INSERT || operation == DbOperation.UPDATE)
-                        )
-                matchesOp && mutation.table == targetTable
+            val sameOpAndTable = unverified.filter { (_, mutation) ->
+                matchesOperation(mutation.operation, operation) && mutation.table == targetTable
+            }
+            val fullyMatching = sameOpAndTable.filter { (_, mutation) ->
+                columnDiffs(mutation.columns, matchers).isEmpty()
             }
 
-            if (matching.size >= count || System.nanoTime() >= deadline) {
-                assertEquals(
-                    count,
-                    matching.size,
-                    "Expected $count $operation operations on table '$targetTable', but found ${matching.size}. " +
-                        "All unverified mutations: ${unverified.map { it.value }}",
-                )
-                matching.take(count).forEach { (idx, _) -> verifiedMutationIndices.add(idx) }
+            if (fullyMatching.size >= count || System.nanoTime() >= deadline) {
+                if (fullyMatching.size != count) {
+                    throw AssertionError(
+                        buildDatabaseMismatchMessage(
+                            operation,
+                            targetTable,
+                            count,
+                            sameOpAndTable,
+                            matchers,
+                            unverified
+                        ),
+                    )
+                }
+                fullyMatching.take(count).forEach { (idx, _) -> verifiedMutationIndices.add(idx) }
                 return
             }
             Thread.sleep(POLL_INTERVAL_MS)
         }
+    }
+
+    private fun matchesOperation(actual: DbOperation, expected: DbOperation): Boolean =
+        actual == expected ||
+            (actual == DbOperation.UPSERT && (expected == DbOperation.INSERT || expected == DbOperation.UPDATE))
+
+    private fun columnDiffs(
+        actualColumns: Map<String, String?>,
+        expectedMatchers: Map<String, ColumnMatcher>,
+    ): List<String> {
+        val diffs = mutableListOf<String>()
+        val unasserted = actualColumns.keys - expectedMatchers.keys
+        if (unasserted.isNotEmpty()) {
+            diffs.add("unasserted columns=${unasserted.sorted()}")
+        }
+        val missingInActual = expectedMatchers.keys - actualColumns.keys
+        if (missingInActual.isNotEmpty()) {
+            diffs.add("missing columns in query=${missingInActual.sorted()}")
+        }
+        expectedMatchers.forEach { (col, matcher) ->
+            if (col in actualColumns) {
+                val actualVal = actualColumns[col]
+                if (!matcher.matches(actualVal)) {
+                    diffs.add("$col: expected=${matcher.describe()}, actual=${actualVal?.let { "\"$it\"" } ?: "null"}")
+                }
+            }
+        }
+        return diffs
+    }
+
+    @Suppress("LongParameterList")
+    private fun buildDatabaseMismatchMessage(
+        operation: DbOperation,
+        targetTable: String,
+        expectedCount: Int,
+        sameOpAndTable: List<IndexedValue<RecordedDatabaseMutation>>,
+        matchers: Map<String, ColumnMatcher>,
+        unverified: List<IndexedValue<RecordedDatabaseMutation>>,
+    ): String {
+        val details = if (sameOpAndTable.isEmpty()) {
+            "All unverified mutations: ${unverified.map { it.value }}"
+        } else {
+            sameOpAndTable.joinToString("; ") { (_, m) ->
+                "recorded=${m.columns}, diffs=${columnDiffs(m.columns, matchers)}"
+            }
+        }
+        return "Expected $expectedCount $operation operations on table '$targetTable' matching all columns, " +
+            "but found mismatch. $details"
     }
 
     fun verifyHttpRequest(
@@ -138,14 +224,14 @@ class CompositeSideEffectVerifier(
     }
 
     fun assertNoUnverifiedSideEffects() {
-        val unverifiedMutations = SpannerProxyAdminClient.fetchMutations()
+        val unverifiedMutations = mutationFetcher()
             .withIndex()
             .filter { (idx, mutation) -> idx !in verifiedMutationIndices && mutation.table !in allowedTables }
             .map { it.value }
         assertTrue(
             unverifiedMutations.isEmpty(),
             "Unverified Spanner mutations detected (${unverifiedMutations.size}): " +
-                unverifiedMutations.joinToString { "${it.operation} on ${it.table}" },
+                unverifiedMutations.joinToString { "${it.operation} on ${it.table}(${it.columns})" },
         )
 
         val unverifiedHttp = WireMockAdminClient.fetchRequests()

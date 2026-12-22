@@ -1,8 +1,11 @@
 package com.example.spannerproxy
 
+import com.google.protobuf.Struct
+import com.google.protobuf.Value
 import com.google.spanner.v1.CommitRequest
 import com.google.spanner.v1.ExecuteBatchDmlRequest
 import com.google.spanner.v1.ExecuteSqlRequest
+import com.google.spanner.v1.Mutation
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import io.grpc.CallOptions
@@ -35,11 +38,13 @@ internal enum class DbOperation {
 internal data class RecordedMutation(
     val operation: DbOperation,
     val table: String,
+    val columns: Map<String, String?> = emptyMap(),
 )
 
 /**
  * Pass-through gRPC proxy for Cloud Spanner Emulator with an HTTP admin API
- * for starting/stopping tracking and fetching recorded write operations.
+ * for starting/stopping tracking and fetching recorded write operations
+ * including written column names and values.
  */
 @Suppress("TooManyFunctions")
 class SpannerSideEffectProxyServer(
@@ -111,9 +116,7 @@ class SpannerSideEffectProxyServer(
         httpServer.createContext("/__admin/mutations") { exchange ->
             when (exchange.requestMethod) {
                 "GET" -> {
-                    val items = recordedMutations.joinToString(",") {
-                        """{"operation":"${it.operation.name}","table":"${it.table}"}"""
-                    }
+                    val items = recordedMutations.joinToString(",") { serializeMutation(it) }
                     respondJson(exchange, HTTP_OK, "[$items]")
                 }
                 "DELETE" -> {
@@ -187,11 +190,13 @@ class SpannerSideEffectProxyServer(
         when {
             fullMethodName.endsWith("/Commit") -> inspectCommit(messageBytes)
             fullMethodName.endsWith("/ExecuteSql") ||
-                fullMethodName.endsWith("/ExecuteStreamingSql") ->
-                inspectSql(ExecuteSqlRequest.parseFrom(messageBytes).sql)
+                fullMethodName.endsWith("/ExecuteStreamingSql") -> {
+                val req = ExecuteSqlRequest.parseFrom(messageBytes)
+                inspectSql(req.sql, if (req.hasParams()) req.params else null)
+            }
             fullMethodName.endsWith("/ExecuteBatchDml") -> {
-                ExecuteBatchDmlRequest.parseFrom(messageBytes).statementsList.forEach {
-                    inspectSql(it.sql)
+                ExecuteBatchDmlRequest.parseFrom(messageBytes).statementsList.forEach { stmt ->
+                    inspectSql(stmt.sql, if (stmt.hasParams()) stmt.params else null)
                 }
             }
         }
@@ -200,20 +205,50 @@ class SpannerSideEffectProxyServer(
     private fun inspectCommit(messageBytes: ByteArray) {
         val request = CommitRequest.parseFrom(messageBytes)
         request.mutationsList.forEach { mutation ->
-            val (op, table) = when {
-                mutation.hasInsert() -> DbOperation.INSERT to mutation.insert.table
-                mutation.hasUpdate() -> DbOperation.UPDATE to mutation.update.table
-                mutation.hasInsertOrUpdate() -> DbOperation.UPSERT to mutation.insertOrUpdate.table
-                mutation.hasReplace() -> DbOperation.UPDATE to mutation.replace.table
-                mutation.hasDelete() -> DbOperation.DELETE to mutation.delete.table
-                else -> null
-            } ?: return@forEach
-
-            recordedMutations.add(RecordedMutation(operation = op, table = table.lowercase()))
+            when {
+                mutation.hasInsert() -> recordWriteMutation(DbOperation.INSERT, mutation.insert)
+                mutation.hasUpdate() -> recordWriteMutation(DbOperation.UPDATE, mutation.update)
+                mutation.hasInsertOrUpdate() -> recordWriteMutation(DbOperation.UPSERT, mutation.insertOrUpdate)
+                mutation.hasReplace() -> recordWriteMutation(DbOperation.UPDATE, mutation.replace)
+                mutation.hasDelete() -> recordDeleteMutation(mutation.delete)
+            }
         }
     }
 
-    private fun inspectSql(rawSql: String) {
+    private fun recordWriteMutation(operation: DbOperation, write: Mutation.Write) {
+        val table = write.table.lowercase()
+        val columnNames = write.columnsList.map { it.lowercase() }
+        if (write.valuesList.isEmpty()) {
+            recordedMutations.add(RecordedMutation(operation = operation, table = table))
+            return
+        }
+        write.valuesList.forEach { row ->
+            val columns = linkedMapOf<String, String?>()
+            columnNames.forEachIndexed { idx, colName ->
+                val rawValue = row.valuesList.getOrNull(idx)
+                columns[colName] = rawValue?.let { extractProtobufValue(it) }
+            }
+            recordedMutations.add(RecordedMutation(operation = operation, table = table, columns = columns))
+        }
+    }
+
+    private fun recordDeleteMutation(delete: Mutation.Delete) {
+        val table = delete.table.lowercase()
+        val keys = delete.keySet.keysList
+        if (keys.isEmpty()) {
+            recordedMutations.add(RecordedMutation(operation = DbOperation.DELETE, table = table))
+            return
+        }
+        keys.forEach { keyRow ->
+            val columns = linkedMapOf<String, String?>()
+            keyRow.valuesList.forEachIndexed { idx, rawValue ->
+                columns["key_$idx"] = extractProtobufValue(rawValue)
+            }
+            recordedMutations.add(RecordedMutation(operation = DbOperation.DELETE, table = table, columns = columns))
+        }
+    }
+
+    private fun inspectSql(rawSql: String, params: Struct?) {
         val cleanSql = stripComments(rawSql.trim())
         val firstWord = cleanSql.split(Regex("\\s+"), limit = 2).firstOrNull()?.uppercase()
         val operation = when (firstWord) {
@@ -223,7 +258,15 @@ class SpannerSideEffectProxyServer(
             else -> null
         } ?: return
 
-        recordedMutations.add(RecordedMutation(operation = operation, table = extractTable(operation, cleanSql)))
+        val paramMap = params?.fieldsMap?.mapValues { (_, v) -> extractProtobufValue(v) }.orEmpty()
+        val columns = SpannerDmlColumnExtractor.extract(operation, cleanSql, paramMap)
+        recordedMutations.add(
+            RecordedMutation(
+                operation = operation,
+                table = extractTable(operation, cleanSql),
+                columns = columns,
+            ),
+        )
     }
 
     private fun stripComments(sql: String): String {
@@ -257,27 +300,71 @@ class SpannerSideEffectProxyServer(
     companion object {
         private const val HTTP_OK = 200
         private const val HTTP_METHOD_NOT_ALLOWED = 405
+
+        internal fun extractProtobufValue(value: Value): String? = when (value.kindCase) {
+            Value.KindCase.NULL_VALUE, Value.KindCase.KIND_NOT_SET -> null
+            Value.KindCase.STRING_VALUE -> value.stringValue
+            Value.KindCase.BOOL_VALUE -> value.boolValue.toString()
+            Value.KindCase.NUMBER_VALUE -> {
+                val num = value.numberValue
+                if (num % 1.0 == 0.0) num.toLong().toString() else num.toString()
+            }
+            Value.KindCase.LIST_VALUE -> value.listValue.valuesList.joinToString(
+                prefix = "[",
+                postfix = "]",
+                separator = ",",
+            ) { extractProtobufValue(it) ?: "null" }
+            Value.KindCase.STRUCT_VALUE -> value.structValue.fieldsMap.entries.joinToString(
+                prefix = "{",
+                postfix = "}",
+                separator = ",",
+            ) { (k, v) -> "$k=${extractProtobufValue(v)}" }
+        }
+
+        internal fun serializeMutation(mutation: RecordedMutation): String {
+            val colsJson = mutation.columns.entries.joinToString(",") { (k, v) ->
+                val serializedVal = if (v == null) "null" else "\"${escapeJson(v)}\""
+                "\"${escapeJson(k)}\":$serializedVal"
+            }
+            return """{"operation":"${mutation.operation.name}","table":"${escapeJson(
+                mutation.table
+            )}","columns":{$colsJson}}"""
+        }
+
+        private fun escapeJson(raw: String): String = buildString(raw.length) {
+            for (ch in raw) {
+                when (ch) {
+                    '\\' -> append("\\\\")
+                    '"' -> append("\\\"")
+                    '\n' -> append("\\n")
+                    '\r' -> append("\\r")
+                    '\t' -> append("\\t")
+                    else -> append(ch)
+                }
+            }
+        }
     }
 }
 
 fun main() {
     val targetHost = System.getenv("SPANNER_TARGET_HOST") ?: "spanner-emulator"
-    val targetPort = System.getenv("SPANNER_TARGET_PORT")?.toIntOrNull() ?: DEFAULT_PORT
-    val grpcPort = System.getenv("PROXY_GRPC_PORT")?.toIntOrNull() ?: DEFAULT_PORT
-    val adminPort = System.getenv("PROXY_ADMIN_PORT")?.toIntOrNull() ?: DEFAULT_ADMIN_PORT
-    val debugLogging = System.getenv("PROXY_DEBUG_LOGGING")?.equals("true", ignoreCase = true) == true
+    val targetPort = (System.getenv("SPANNER_TARGET_PORT") ?: "9010").toInt()
+    val grpcListenPort = (System.getenv("SPANNER_PROXY_GRPC_PORT") ?: "9010").toInt()
+    val adminPort = (System.getenv("SPANNER_PROXY_ADMIN_PORT") ?: "9090").toInt()
+    val debugLogging = (System.getenv("SPANNER_PROXY_DEBUG") ?: "false").equals("true", ignoreCase = true)
 
     val server = SpannerSideEffectProxyServer(
         targetHost = targetHost,
         targetPort = targetPort,
-        grpcListenPort = grpcPort,
+        grpcListenPort = grpcListenPort,
         adminPort = adminPort,
         debugLogging = debugLogging,
     )
     Runtime.getRuntime().addShutdownHook(Thread { server.close() })
     server.start()
+    println(
+        "spanner-proxy listening on gRPC :$grpcListenPort -> $targetHost:$targetPort, " +
+            "admin HTTP :$adminPort",
+    )
     server.awaitTermination()
 }
-
-private const val DEFAULT_PORT = 9010
-private const val DEFAULT_ADMIN_PORT = 9030
