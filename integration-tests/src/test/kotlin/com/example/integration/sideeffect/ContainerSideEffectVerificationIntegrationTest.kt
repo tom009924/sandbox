@@ -57,18 +57,30 @@ class ContainerSideEffectVerificationIntegrationTest {
         }
         assertTrue(error.message.orEmpty().contains("Unverified"))
 
-        verifier.verifyDatabase(DbOperation.INSERT, "users")
+        verifier.verifyDatabase(
+            DbOperation.INSERT,
+            "users",
+            expectedColumns = mapOf(
+                "id" to UUID_REGEX,
+                "username" to username,
+                "password_hash" to BCRYPT_REGEX,
+            ),
+        )
         verifier.verifyHttpRequest("POST", "/api/v1/emails")
         verifier.assertNoUnverifiedSideEffects()
     }
 
     @Test
     fun todoLifecycleProducesVerifiedSpannerAndPubSubSideEffects() {
-        val token = registerUntrackedUser("todo_sideeffect_user")
+        val (userId, token) = registerUntrackedUser("todo_sideeffect_user")
 
         // 1. Create
         val todoId = createTodoAs(token, "SideEffect Todo")
-        verifier.verifyDatabase(DbOperation.INSERT, "todos")
+        verifier.verifyDatabase(
+            DbOperation.INSERT,
+            "todos",
+            expectedColumns = expectedTodoColumns(todoId, userId, "SideEffect Todo", completed = false, "HIGH"),
+        )
         val createdEvent = verifier.verifyPubSub("CREATED", todoId)
         assertNotNull(createdEvent.eventId)
         assertEquals("SideEffect Todo", createdEvent.todoTitle)
@@ -84,7 +96,17 @@ class ContainerSideEffectVerificationIntegrationTest {
             .put("/api/todos/$todoId")
             .then()
             .statusCode(HTTP_OK)
-        verifier.verifyDatabase(DbOperation.UPDATE, "todos")
+        verifier.verifyDatabase(
+            DbOperation.UPDATE,
+            "todos",
+            expectedColumns = expectedTodoColumns(
+                todoId,
+                userId,
+                "Updated SideEffect Todo",
+                completed = true,
+                "MEDIUM"
+            ),
+        )
         val updatedEvent = verifier.verifyPubSub("UPDATED", todoId)
         assertNotNull(updatedEvent.eventId)
         assertEquals("Updated SideEffect Todo", updatedEvent.todoTitle)
@@ -98,7 +120,11 @@ class ContainerSideEffectVerificationIntegrationTest {
             .delete("/api/todos/$todoId")
             .then()
             .statusCode(HTTP_NO_CONTENT)
-        verifier.verifyDatabase(DbOperation.DELETE, "todos")
+        verifier.verifyDatabase(
+            DbOperation.DELETE,
+            "todos",
+            expectedColumns = mapOf("key_0" to todoId.toString()),
+        )
         val deletedEvent = verifier.verifyPubSub("DELETED", todoId)
         assertNotNull(deletedEvent.eventId)
         assertNull(deletedEvent.todoTitle)
@@ -107,7 +133,7 @@ class ContainerSideEffectVerificationIntegrationTest {
 
     @Test
     fun userSettingsUpdateProducesVerifiedSpannerSideEffectWithoutExternalNoise() {
-        val token = registerUntrackedUser("settings_sideeffect_user")
+        val (userId, token) = registerUntrackedUser("settings_sideeffect_user")
 
         given()
             .baseUri(ContainerTestConfig.gatewayBaseUrl)
@@ -119,14 +145,23 @@ class ContainerSideEffectVerificationIntegrationTest {
             .then()
             .statusCode(HTTP_OK)
 
-        verifier.verifyDatabase(DbOperation.UPSERT, "user_settings")
+        verifier.verifyDatabase(
+            DbOperation.UPSERT,
+            "user_settings",
+            expectedColumns = mapOf(
+                "user_id" to userId.toString(),
+                "default_priority" to "HIGH",
+                "default_estimated_minutes" to "25",
+                "max_active_todos" to "5",
+            ),
+        )
         verifier.assertNoUnverifiedSideEffects()
     }
 
     @Test
     fun projectAndMemberLifecycleProducesVerifiedSpannerSideEffects() {
         verifier.stopTracking()
-        val (_, ownerToken) = ContainerApiClient.registerAndLogin("project_owner_se")
+        val (ownerId, ownerToken) = ContainerApiClient.registerAndLogin("project_owner_se")
         val (memberId, _) = ContainerApiClient.registerAndLogin("project_member_se")
         verifier.startTracking()
 
@@ -141,41 +176,26 @@ class ContainerSideEffectVerificationIntegrationTest {
             .statusCode(HTTP_CREATED)
             .extract()
             .path<String>("id")
-        verifier.verifyDatabase(DbOperation.INSERT, "projects")
-        verifier.verifyDatabase(DbOperation.INSERT, "project_members")
+        verifier.verifyDatabase(
+            DbOperation.INSERT,
+            "projects",
+            expectedColumns = expectedProjectColumns(projectId, "SideEffect Project", "Initial", ownerId),
+        )
+        verifier.verifyDatabase(
+            DbOperation.INSERT,
+            "project_members",
+            expectedColumns = expectedMemberColumns(projectId, ownerId, "OWNER"),
+        )
         verifier.assertNoUnverifiedSideEffects()
 
-        given()
-            .baseUri(ContainerTestConfig.gatewayBaseUrl)
-            .header("Authorization", "Bearer $ownerToken")
-            .contentType(ContentType.JSON)
-            .body("""{"username":"project_member_se","role":"MEMBER"}""")
-            .`when`()
-            .post("/api/projects/$projectId/members")
-            .then()
-            .statusCode(HTTP_CREATED)
-        verifier.verifyDatabase(DbOperation.INSERT, "project_members")
-        verifier.assertNoUnverifiedSideEffects()
-
-        given()
-            .baseUri(ContainerTestConfig.gatewayBaseUrl)
-            .header("Authorization", "Bearer $ownerToken")
-            .contentType(ContentType.JSON)
-            .body("""{"name":"Renamed SideEffect Project","description":"Updated"}""")
-            .`when`()
-            .put("/api/projects/$projectId")
-            .then()
-            .statusCode(HTTP_OK)
-        verifier.verifyDatabase(DbOperation.UPDATE, "projects")
-        verifier.assertNoUnverifiedSideEffects()
-
-        removeMemberAndDeleteProject(ownerToken, projectId, memberId)
+        addMemberAndUpdateProject(ownerId, ownerToken, projectId, memberId)
+        removeMemberAndDeleteProject(ownerId, ownerToken, projectId, memberId)
     }
 
     @Test
     fun todoSubtaskAndCommentLifecycleProducesVerifiedSpannerSideEffects() {
         verifier.stopTracking()
-        val (_, token) = ContainerApiClient.registerAndLogin("collab_sideeffect_user")
+        val (userId, token) = ContainerApiClient.registerAndLogin("collab_sideeffect_user")
         val todoId = ContainerApiClient.seedTodo(token, title = "Parent Todo")
         verifier.startTracking()
 
@@ -190,9 +210,109 @@ class ContainerSideEffectVerificationIntegrationTest {
             .statusCode(HTTP_CREATED)
             .extract()
             .path<String>("id")
-        verifier.verifyDatabase(DbOperation.INSERT, "todo_subtasks")
+        verifier.verifyDatabase(
+            DbOperation.INSERT,
+            "todo_subtasks",
+            expectedColumns = expectedSubtaskColumns(subtaskId, todoId, "Subtask 1", completed = false),
+        )
         verifier.assertNoUnverifiedSideEffects()
 
+        updateAndDeleteSubtask(token, todoId, subtaskId)
+        verifyCommentLifecycleSideEffects(userId, token, todoId)
+    }
+
+    private fun expectedTodoColumns(
+        todoId: UUID,
+        userId: UUID,
+        title: String,
+        completed: Boolean,
+        priority: String,
+    ): Map<String, Any?> = mapOf(
+        "id" to todoId.toString(),
+        "user_id" to userId.toString(),
+        "title" to title,
+        "completed" to completed,
+        "description" to null,
+        "due_date" to null,
+        "priority" to priority,
+        "estimated_minutes" to null,
+        "tags" to "[]",
+        "project_id" to null,
+        "assignee_id" to null,
+    )
+
+    private fun expectedProjectColumns(
+        projectId: String,
+        name: String,
+        description: String,
+        ownerId: UUID,
+    ): Map<String, Any?> = mapOf(
+        "id" to projectId,
+        "name" to name,
+        "description" to description,
+        "created_by" to ownerId.toString(),
+        "created_at" to TIMESTAMP_REGEX,
+    )
+
+    private fun expectedMemberColumns(
+        projectId: String,
+        userId: UUID,
+        role: String,
+    ): Map<String, Any?> = mapOf(
+        "project_id" to projectId,
+        "user_id" to userId.toString(),
+        "role" to role,
+        "joined_at" to TIMESTAMP_REGEX,
+    )
+
+    private fun expectedSubtaskColumns(
+        subtaskId: String,
+        todoId: UUID,
+        title: String,
+        completed: Boolean,
+    ): Map<String, Any?> = mapOf(
+        "id" to subtaskId,
+        "todo_id" to todoId.toString(),
+        "title" to title,
+        "completed" to completed,
+        "position" to "0",
+    )
+
+    private fun addMemberAndUpdateProject(ownerId: UUID, ownerToken: String, projectId: String, memberId: UUID) {
+        given()
+            .baseUri(ContainerTestConfig.gatewayBaseUrl)
+            .header("Authorization", "Bearer $ownerToken")
+            .contentType(ContentType.JSON)
+            .body("""{"username":"project_member_se","role":"MEMBER"}""")
+            .`when`()
+            .post("/api/projects/$projectId/members")
+            .then()
+            .statusCode(HTTP_CREATED)
+        verifier.verifyDatabase(
+            DbOperation.INSERT,
+            "project_members",
+            expectedColumns = expectedMemberColumns(projectId, memberId, "MEMBER"),
+        )
+        verifier.assertNoUnverifiedSideEffects()
+
+        given()
+            .baseUri(ContainerTestConfig.gatewayBaseUrl)
+            .header("Authorization", "Bearer $ownerToken")
+            .contentType(ContentType.JSON)
+            .body("""{"name":"Renamed SideEffect Project","description":"Updated"}""")
+            .`when`()
+            .put("/api/projects/$projectId")
+            .then()
+            .statusCode(HTTP_OK)
+        verifier.verifyDatabase(
+            DbOperation.UPDATE,
+            "projects",
+            expectedColumns = expectedProjectColumns(projectId, "Renamed SideEffect Project", "Updated", ownerId),
+        )
+        verifier.assertNoUnverifiedSideEffects()
+    }
+
+    private fun updateAndDeleteSubtask(token: String, todoId: UUID, subtaskId: String) {
         given()
             .baseUri(ContainerTestConfig.gatewayBaseUrl)
             .header("Authorization", "Bearer $token")
@@ -202,7 +322,11 @@ class ContainerSideEffectVerificationIntegrationTest {
             .patch("/api/todos/$todoId/subtasks/$subtaskId")
             .then()
             .statusCode(HTTP_OK)
-        verifier.verifyDatabase(DbOperation.UPDATE, "todo_subtasks")
+        verifier.verifyDatabase(
+            DbOperation.UPDATE,
+            "todo_subtasks",
+            expectedColumns = expectedSubtaskColumns(subtaskId, todoId, "Subtask 1", completed = true),
+        )
         verifier.assertNoUnverifiedSideEffects()
 
         given()
@@ -212,17 +336,19 @@ class ContainerSideEffectVerificationIntegrationTest {
             .delete("/api/todos/$todoId/subtasks/$subtaskId")
             .then()
             .statusCode(HTTP_NO_CONTENT)
-        verifier.verifyDatabase(DbOperation.DELETE, "todo_subtasks")
+        verifier.verifyDatabase(
+            DbOperation.DELETE,
+            "todo_subtasks",
+            expectedColumns = mapOf("key_0" to subtaskId),
+        )
         verifier.assertNoUnverifiedSideEffects()
-
-        verifyCommentLifecycleSideEffects(token, todoId)
     }
 
-    private fun registerUntrackedUser(username: String): String {
+    private fun registerUntrackedUser(username: String): Pair<UUID, String> {
         verifier.stopTracking()
-        val (_, token) = ContainerApiClient.registerAndLogin(username)
+        val result = ContainerApiClient.registerAndLogin(username)
         verifier.startTracking()
-        return token
+        return result
     }
 
     private fun createTodoAs(token: String, title: String): UUID =
@@ -241,7 +367,7 @@ class ContainerSideEffectVerificationIntegrationTest {
                 .path<String>("id"),
         )
 
-    private fun removeMemberAndDeleteProject(ownerToken: String, projectId: String, memberId: UUID) {
+    private fun removeMemberAndDeleteProject(ownerId: UUID, ownerToken: String, projectId: String, memberId: UUID) {
         given()
             .baseUri(ContainerTestConfig.gatewayBaseUrl)
             .header("Authorization", "Bearer $ownerToken")
@@ -249,7 +375,11 @@ class ContainerSideEffectVerificationIntegrationTest {
             .delete("/api/projects/$projectId/members/$memberId")
             .then()
             .statusCode(HTTP_NO_CONTENT)
-        verifier.verifyDatabase(DbOperation.DELETE, "project_members")
+        verifier.verifyDatabase(
+            DbOperation.DELETE,
+            "project_members",
+            expectedColumns = mapOf("key_0" to projectId, "key_1" to memberId.toString()),
+        )
         verifier.assertNoUnverifiedSideEffects()
 
         given()
@@ -259,12 +389,20 @@ class ContainerSideEffectVerificationIntegrationTest {
             .delete("/api/projects/$projectId")
             .then()
             .statusCode(HTTP_NO_CONTENT)
-        verifier.verifyDatabase(DbOperation.DELETE, "project_members")
-        verifier.verifyDatabase(DbOperation.DELETE, "projects")
+        verifier.verifyDatabase(
+            DbOperation.DELETE,
+            "project_members",
+            expectedColumns = mapOf("key_0" to projectId, "key_1" to ownerId.toString()),
+        )
+        verifier.verifyDatabase(
+            DbOperation.DELETE,
+            "projects",
+            expectedColumns = mapOf("key_0" to projectId),
+        )
         verifier.assertNoUnverifiedSideEffects()
     }
 
-    private fun verifyCommentLifecycleSideEffects(token: String, todoId: UUID) {
+    private fun verifyCommentLifecycleSideEffects(userId: UUID, token: String, todoId: UUID) {
         val commentId = given()
             .baseUri(ContainerTestConfig.gatewayBaseUrl)
             .header("Authorization", "Bearer $token")
@@ -276,7 +414,17 @@ class ContainerSideEffectVerificationIntegrationTest {
             .statusCode(HTTP_CREATED)
             .extract()
             .path<String>("id")
-        verifier.verifyDatabase(DbOperation.INSERT, "todo_comments")
+        verifier.verifyDatabase(
+            DbOperation.INSERT,
+            "todo_comments",
+            expectedColumns = mapOf(
+                "id" to commentId,
+                "todo_id" to todoId.toString(),
+                "user_id" to userId.toString(),
+                "content" to "SideEffect comment",
+                "created_at" to TIMESTAMP_REGEX,
+            ),
+        )
         verifier.assertNoUnverifiedSideEffects()
 
         given()
@@ -286,11 +434,18 @@ class ContainerSideEffectVerificationIntegrationTest {
             .delete("/api/todos/$todoId/comments/$commentId")
             .then()
             .statusCode(HTTP_NO_CONTENT)
-        verifier.verifyDatabase(DbOperation.DELETE, "todo_comments")
+        verifier.verifyDatabase(
+            DbOperation.DELETE,
+            "todo_comments",
+            expectedColumns = mapOf("key_0" to commentId),
+        )
         verifier.assertNoUnverifiedSideEffects()
     }
 
     private companion object {
         const val SHORT_ID_LEN = 8
+        val UUID_REGEX = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+        val BCRYPT_REGEX = Regex("^\\\$2[aby]\\\$\\d{2}\\\$[./A-Za-z0-9]{53}$")
+        val TIMESTAMP_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z$")
     }
 }

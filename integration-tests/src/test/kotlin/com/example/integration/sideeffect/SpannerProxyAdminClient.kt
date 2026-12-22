@@ -13,6 +13,7 @@ enum class DbOperation {
 data class RecordedDatabaseMutation(
     val operation: DbOperation,
     val table: String,
+    val columns: Map<String, String?> = emptyMap(),
 )
 
 /**
@@ -48,6 +49,7 @@ object SpannerProxyAdminClient {
             .statusCode(HTTP_OK)
     }
 
+    @Suppress("UNCHECKED_CAST")
     fun fetchMutations(): List<RecordedDatabaseMutation> {
         val raw = given()
             .baseUri(ContainerTestConfig.spannerProxyBaseUrl)
@@ -57,12 +59,15 @@ object SpannerProxyAdminClient {
             .statusCode(HTTP_OK)
             .extract()
             .jsonPath()
-            .getList<Map<String, String>>("$")
+            .getList<Map<String, Any?>>("$")
 
         return raw.map { entry ->
+            val rawCols = entry["columns"] as? Map<String, Any?> ?: emptyMap()
+            val columns = rawCols.entries.associate { (k, v) -> k.lowercase() to v?.toString() }
             RecordedDatabaseMutation(
-                operation = DbOperation.valueOf(requireNotNull(entry["operation"])),
-                table = requireNotNull(entry["table"]).lowercase(),
+                operation = DbOperation.valueOf(requireNotNull(entry["operation"]).toString()),
+                table = requireNotNull(entry["table"]).toString().lowercase(),
+                columns = columns,
             )
         }
     }

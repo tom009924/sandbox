@@ -85,8 +85,9 @@ allprojects {
         configurations.all {
             resolutionStrategy.eachDependency {
                 when {
-                    requested.group == "org.apache.httpcomponents.client5" -> useVersion("5.6.3")
+                    requested.group == "org.apache.httpcomponents.client5" -> useVersion("5.6.4")
                     requested.group == "org.apache.httpcomponents.core5" -> useVersion("5.4.3")
+                    requested.group == "org.apache.tomcat.embed" -> useVersion("11.0.29")
                     requested.group.startsWith("org.bouncycastle") -> useVersion("1.85")
                     requested.group == "com.google.guava" && requested.name == "guava" -> useVersion("33.7.2-jre")
                 }
@@ -116,14 +117,17 @@ allprojects {
                 add("implementation", "commons-io:commons-io:2.18.0") {
                     because("fix GHSA-78wr-2p64-hpwj")
                 }
-                add("implementation", "org.apache.httpcomponents.client5:httpclient5:5.6.3") {
-                    because("fix GHSA-hjcp-jmpx-g3qm")
+                add("implementation", "org.apache.httpcomponents.client5:httpclient5:5.6.4") {
+                    because("fix GHSA-hjcp-jmpx-g3qm and CVE-2026-71290")
                 }
                 add("implementation", "org.apache.httpcomponents.core5:httpcore5:5.4.3") {
                     because("fix GHSA-hf6x-8p5f-cgmf")
                 }
                 add("implementation", "org.apache.httpcomponents.core5:httpcore5-h2:5.4.3") {
                     because("fix GHSA-v3jc-474w-2wm6")
+                }
+                add("implementation", "org.apache.tomcat.embed:tomcat-embed-core:11.0.29") {
+                    because("fix CVE-2026-118028")
                 }
             }
         }
