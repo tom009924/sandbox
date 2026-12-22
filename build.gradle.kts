@@ -326,6 +326,27 @@ val generateDmnModel = tasks.register<Exec>("generateDmnModel") {
     outputs.dir("services/todo-service/build/generated/dmn")
 }
 
+val generateBatchArtifacts = tasks.register<Exec>("generateBatchArtifacts") {
+    description = "Generates Kotlin batch contracts, derived JUnit 5 spec tests, and docs from docs/batches/*.batch.yaml."
+    group = "code generation"
+    dependsOn(npmInstall)
+    setupNodeEnvironment()
+    commandLine(npmExecutable, "run", "generate:batch")
+    inputs.dir("docs/batches")
+    inputs.file("scripts/generate-batch-artifacts.mjs")
+    outputs.dir("services/todo-service/build/generated/batch")
+}
+
+val checkBatchDocs = tasks.register<Exec>("checkBatchDocs") {
+    description = "Verifies that docs/batches/*.batch.yaml specs are valid and docs/batches/README.md is up to date."
+    group = "verification"
+    dependsOn(npmInstall)
+    setupNodeEnvironment()
+    commandLine(npmExecutable, "run", "lint:batch")
+    inputs.dir("docs/batches")
+    inputs.file("scripts/generate-batch-artifacts.mjs")
+}
+
 val quintCheck = tasks.register<Exec>("quintCheck") {
     description = "Typechecks, tests, and simulates the Quint formal specification."
     group = "verification"
