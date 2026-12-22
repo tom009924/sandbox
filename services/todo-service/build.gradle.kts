@@ -192,14 +192,25 @@ tasks.named("openApiValidate") {
 
 sourceSets.main {
     kotlin.srcDir(layout.buildDirectory.dir("generated/dmn/src/main/kotlin"))
+    kotlin.srcDir(layout.buildDirectory.dir("generated/batch/src/main/kotlin"))
+}
+
+sourceSets.test {
+    kotlin.srcDir(layout.buildDirectory.dir("generated/batch/src/test/kotlin"))
 }
 
 tasks.compileKotlin {
     dependsOn(rootProject.tasks.named("generateDmnModel"))
+    dependsOn(rootProject.tasks.named("generateBatchArtifacts"))
+}
+
+tasks.compileTestKotlin {
+    dependsOn(rootProject.tasks.named("generateBatchArtifacts"))
 }
 
 tasks.matching { it.name == "explodeCodeSourceMain" }.configureEach {
     dependsOn(rootProject.tasks.named("generateDmnModel"))
+    dependsOn(rootProject.tasks.named("generateBatchArtifacts"))
 }
 
 tasks.named<Test>("test") {
@@ -219,6 +230,7 @@ tasks.check {
     dependsOn(tasks.named("openApiValidate"))
     dependsOn(rootProject.tasks.named("quintCheck"))
     dependsOn(rootProject.tasks.named("checkTlaDocs"))
+    dependsOn(rootProject.tasks.named("checkBatchDocs"))
     dependsOn(jacocoTestReport)
     dependsOn(jacocoTestCoverageVerification)
 }

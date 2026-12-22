@@ -1,0 +1,52 @@
+specVersion: "1.0.0"
+id: cleanup-expired-idempotency-records
+name: Cleanup Expired Idempotency Records
+description: >-
+  Periodically deletes expired rows from idempotency_records whose expires_at timestamp
+  is before the current UTC cutoff instant.
+owner: todo-service
+schedule:
+  fixedDelayMs: 3600000
+  timezone: UTC
+idempotency:
+  reentrant: true
+  strategy: timestamp-cutoff-delete
+retryPolicy:
+  maxAttempts: 3
+  backoffMs: 0
+dataContracts:
+  targetTable: idempotency_records
+  expectedOperation: DELETE
+  filterColumn: expires_at
+  columns:
+    - name: user_id
+      type: STRING(36)
+      nullable: false
+    - name: key
+      type: STRING(255)
+      nullable: false
+    - name: request_fingerprint
+      type: STRING(64)
+      nullable: false
+    - name: response_snapshot
+      type: STRING(MAX)
+      nullable: false
+    - name: expires_at
+      type: TIMESTAMP
+      nullable: false
+steps:
+  - id: resolve-cutoff-timestamp
+    description: Resolve UTC cutoff instant for expiration comparison
+  - id: delete-expired-records
+    description: Delete idempotency_records rows with expires_at before cutoff
+  - id: emit-completion-log
+    description: Record completion of the cleanup execution
+testScenarios:
+  - id: deletes-only-expired-records
+    description: Invokes deleteExpiredBefore with the exact cutoff instant and completes all steps
+  - id: idempotent-on-repeated-execution
+    description: Repeated execution with the same cutoff succeeds without error
+  - id: retries-transient-failure
+    description: Retries transient failures up to maxAttempts before succeeding
+  - id: fails-after-max-attempts
+    description: Propagates failure once maxAttempts is exhausted
