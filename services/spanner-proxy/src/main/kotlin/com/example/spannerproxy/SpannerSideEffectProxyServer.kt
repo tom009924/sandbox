@@ -349,8 +349,8 @@ class SpannerSideEffectProxyServer(
 fun main() {
     val targetHost = System.getenv("SPANNER_TARGET_HOST") ?: "spanner-emulator"
     val targetPort = (System.getenv("SPANNER_TARGET_PORT") ?: "9010").toInt()
-    val grpcListenPort = (System.getenv("SPANNER_PROXY_GRPC_PORT") ?: "9010").toInt()
-    val adminPort = (System.getenv("SPANNER_PROXY_ADMIN_PORT") ?: "9090").toInt()
+    val grpcListenPort = (System.getenv("PROXY_GRPC_PORT") ?: "9010").toInt()
+    val adminPort = (System.getenv("PROXY_ADMIN_PORT") ?: "9030").toInt()
     val debugLogging = (System.getenv("SPANNER_PROXY_DEBUG") ?: "false").equals("true", ignoreCase = true)
 
     val server = SpannerSideEffectProxyServer(
